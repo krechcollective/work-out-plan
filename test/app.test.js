@@ -29,6 +29,9 @@ test('the shipped plan is valid and every exercise has a picture', () => {
   assert.equal(p.days.length, 7);
   for (const d of p.days) for (const e of d.exercises) assert.ok(findMove(e.name), e.name);
 });
+test('a kettlebell pressed overhead is drawn above the hand', () => {
+  for (const f of findMove('Single-arm KB floor press').frames) assert.equal(f.kb[2], 1);
+});
 test('plan validation', () => assert.match(checkPlan({ name: 'x', days: [{ id: 'a', name: 'A', exercises: [] }] }), /needs 1/));
 
 test('accounts, logging, records and privacy over HTTP', async (t) => {

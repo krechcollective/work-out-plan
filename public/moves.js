@@ -22,7 +22,7 @@ const MOVES = [
     ['Set your hands just inside shoulder width.', 'Lower with your elbows brushing your ribs.', 'Press up, keeping your body in one straight line.']],
   [/push.?up/, [f('Start', up), f('Lower', down), knees],
     ['Hands slightly wider than your shoulders, body straight from head to heels.', 'Lower your chest toward the floor, elbows angled back.', 'Press the floor away. For an easier version, put your knees down or your hands on a sturdy raised surface.']],
-  [/floor press/, [f('Start', supine, { arms: [[62, 108, 1], [92, 137, 0]], kb: [62, 108, 1] }), f('Press', supine, { arms: [[56, 92, 0], [92, 137, 0]], kb: [56, 92, 0] })],
+  [/floor press/, [f('Start', supine, { arms: [[62, 108, 1], [92, 137, 0]], kb: [62, 108, 1] }), f('Press', supine, { arms: [[56, 92, 0], [92, 137, 0]], kb: [56, 92, 1] })],
     ['Lie on your back with knees bent. Roll the kettlebell into position with both hands.', 'Start with your upper arm resting on the floor and your wrist straight.', 'Press straight up, lower with control, then switch sides.']],
   [/side plank/, [f('Hold, then switch sides', plank, { hip: [87, 122], arms: [[146, 134, 1], [131, 74, 0]] })],
     ['Set your elbow directly under your shoulder and stack your feet.', 'Lift your hips until your body is one straight line.', 'Keep breathing, then do the other side. Bend your knees to make it easier.']],
@@ -81,23 +81,72 @@ function joint([x1, y1], [x2, y2, bend], len) {
   const h = Math.sqrt(Math.max(len * len - (d * k) ** 2 / 4, 0)) * bend;
   return { mid: [x1 + (dx * k) / 2 - (dy / d) * h, y1 + (dy * k) / 2 + (dx / d) * h], end: [x1 + dx * k, y1 + dy * k] };
 }
-const pts = (...p) => p.map((q) => q.map((n) => n.toFixed(1)).join(',')).join(' ');
+const mix = (a, b, t) => a + (b - a) * t;
+const lerp = (p, q, t) => [mix(p[0], q[0], t), mix(p[1], q[1], t)];
+const xy = (p) => p.map((n) => n.toFixed(1)).join(' ');
+
+// A soft closed curve through points.
+function smooth(p) {
+  const mid = (i) => lerp(p[i % p.length], p[(i + 1) % p.length], 0.5);
+  return `M${xy(mid(0))}` + p.map((_, i) => `Q${xy(p[(i + 1) % p.length])} ${xy(mid(i + 1))}`).join('') + 'Z';
+}
+
+// One flowing shape along a line of joints. Corners are rounded, and the width swells and
+// narrows between stops: [distance along the line 0-1, radius].
+function flow(joints, stops) {
+  const line = [joints[0]];
+  for (let i = 1; i < joints.length - 1; i++) {
+    const [p, q, r] = [joints[i - 1], joints[i], joints[i + 1]];
+    const cut = (o) => Math.min(0.45, 8 / (Math.hypot(o[0] - q[0], o[1] - q[1]) || 1));
+    const from = lerp(q, p, cut(p)), to = lerp(q, r, cut(r));
+    for (let t = 0; t <= 1; t += 0.125) line.push(lerp(lerp(from, q, t), lerp(q, to, t), t));
+  }
+  line.push(joints.at(-1));
+  const run = [0];
+  for (let i = 1; i < line.length; i++) run.push(run[i - 1] + Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]));
+  const total = run.at(-1) || 1;
+  const spot = (d) => { let i = 1; while (i < run.length - 1 && run[i] < d) i++; return lerp(line[i - 1], line[i], (d - run[i - 1]) / (run[i] - run[i - 1] || 1)); };
+  const width = (t) => { let i = 1; while (i < stops.length - 1 && stops[i][0] < t) i++; const [a, b] = [stops[i - 1], stops[i]], k = (t - a[0]) / (b[0] - a[0]); return mix(a[1], b[1], k * k * (3 - 2 * k)); };
+  const N = 22, left = [], right = [];
+  for (let i = 0; i <= N; i++) {
+    const t = i / N, c = spot(t * total), q = spot(Math.min(t * total + 1, total)), o = spot(Math.max(t * total - 1, 0));
+    const l = Math.hypot(q[0] - o[0], q[1] - o[1]) || 1, r = width(t), n = [(-(q[1] - o[1]) / l) * r, ((q[0] - o[0]) / l) * r];
+    left.push([c[0] + n[0], c[1] + n[1]]); right.unshift([c[0] - n[0], c[1] - n[1]]);
+  }
+  const r0 = width(0).toFixed(1), r1 = width(1).toFixed(1);
+  return `M${left.map(xy).join('L')}A${r1} ${r1} 0 0 0 ${xy(right[0])}L${right.slice(1).map(xy).join('L')}A${r0} ${r0} 0 0 0 ${xy(left[0])}Z`;
+}
+const LEG = [[0, 8.6], [0.2, 9], [0.42, 5.8], [0.58, 6.6], [0.82, 3.6], [1, 4]];
+const ARM = [[0, 5.8], [0.25, 5.4], [0.5, 4], [0.68, 4.4], [0.88, 3], [1, 4.2]];
+
+// A pebble-like backdrop, a little different for every picture.
+function pebble(seed, crop) {
+  const cy = (crop + 146) / 2, ry = (146 - crop) / 2;
+  return smooth(Array.from({ length: 7 }, (_, i) => { const a = (i / 7) * 2 * Math.PI + seed, k = 0.98 + 0.16 * Math.sin(seed * 5 + i * 2.4); return [90 + Math.cos(a) * 84 * k, cy + Math.sin(a) * ry * k]; }));
+}
 
 // Highest point of a pose, used to crop the empty space above floor exercises.
 const top = (p) => Math.min(p.hip[1] - Math.sin((p.ang * Math.PI) / 180) * 59 - 9, ...p.arms.map((a) => a[1]), ...p.legs.map((l) => l[4] ?? l[1]), p.kb?.[2] ? p.kb[1] - 22 : 150);
 
-function frame(p, crop) {
+function frame(p, crop, seed) {
   const a = (p.ang * Math.PI) / 180, dir = [Math.cos(a), -Math.sin(a)];
   const at = (d, side = 0) => [p.hip[0] + dir[0] * d + side, p.hip[1] + dir[1] * d];
-  const s = p.front ? [-11, 11] : [0, 0], h = p.front ? [-6, 6] : [0, 0];
-  const arm = (i) => { const o = at(42, s[i]), j = joint(o, p.arms[i], 20); return `<polyline class="${i && !p.front ? 'far' : 'near'} arm" points="${pts(o, j.mid, j.end)}"/>`; };
-  const leg = (i) => { const l = p.legs[i], o = at(0, h[i]), j = joint(o, l, 28); return `<polyline class="${i && !p.front ? 'far' : 'near'}" points="${pts(o, j.mid, j.end, [l[3] ?? l[0] + 11, l[4] ?? l[1] + 2])}"/>`; };
-  const [hx, hy] = at(59);
-  const props = (p.top ? '' : '<path class="prop" d="M4 142H176"/>') + (p.wall ? `<path class="prop" d="M${p.wall} 20V142"/>` : '') + (p.door ? '<path class="prop" d="M47 6V142M133 6V142"/>' : '')
-    + (p.chair ? `<path class="prop" d="M${p.chair[0]} ${p.chair[2]}H${p.chair[1]}M${p.chair[0] + 3} ${p.chair[2] - 34}V142M${p.chair[1] - 3} ${p.chair[2]}V142"/>` : '');
-  const kb = p.kb ? `<g class="kb"><circle cx="${p.kb[0]}" cy="${p.kb[1] + (p.kb[2] ? -13 : 15)}" r="9"/><path d="M${p.kb[0] - 5} ${p.kb[1] + (p.kb[2] ? -7 : 9)}V${p.kb[1]}H${p.kb[0] + 5}V${p.kb[1] + (p.kb[2] ? -7 : 9)}"/></g>` : '';
-  const torso = p.front ? `<polygon class="torso" points="${pts(at(42, -9), at(42, 9), at(0, 6), at(0, -6))}"/>` : `<polyline class="torso" points="${pts(at(0), at(42))}"/>`;
-  return `<svg viewBox="0 ${crop} 180 ${150 - crop}" aria-hidden="true">${props}${arm(1)}${leg(1)}${torso}<circle class="head" cx="${hx.toFixed(1)}" cy="${hy.toFixed(1)}" r="9"/>${leg(0)}${arm(0)}${kb}</svg>`;
+  const s = p.front ? [-10, 10] : [0, 0], h = p.front ? [-5, 5] : [0, 0];
+  const path = (cls, d) => `<path class="${cls}" d="${d}"/>`;
+  const arm = (i) => { const o = at(41, s[i]), j = joint(o, p.arms[i], 20); return path(i && !p.front ? 'far' : 'near', flow([o, j.mid, j.end], ARM)); };
+  const leg = (i) => { const l = p.legs[i], o = at(0, h[i]), j = joint(o, l, 28); return path(i && !p.front ? 'far' : 'near', flow([o, j.mid, j.end, [l[3] ?? l[0] + 11, l[4] ?? l[1] + 2]], LEG)); };
+  const torso = path('body', flow([at(-1), at(22), at(51)], p.front ? [[0, 10], [0.35, 9], [0.74, 14], [0.9, 6], [1, 4]] : [[0, 9.4], [0.35, 7.6], [0.68, 10], [0.88, 6], [1, 4]]));
+  const [hx, hy] = at(60).map((n) => n.toFixed(1));
+  const bar = (...q) => path('prop', flow(q, [[0, 2.6], [0.5, 3.2], [1, 2.6]]));
+  const props = (p.top ? '' : path('prop', 'M6 144C40 139 62 142 92 141S150 139 174 144C150 149 34 149 6 144Z'))
+    + (p.wall ? bar([p.wall - 4, 22], [p.wall - 5, 80], [p.wall - 4, 141]) : '') + (p.door ? bar([44, 8], [43, 76], [44, 141]) + bar([136, 8], [137, 76], [136, 141]) : '')
+    + (p.chair ? bar([p.chair[0], p.chair[2] + 3], [34, p.chair[2] + 4], [p.chair[1], p.chair[2] + 3]) + bar([p.chair[0], p.chair[2] - 34], [p.chair[0] + 2, p.chair[2]], [p.chair[0], 141]) + bar([p.chair[1] - 2, p.chair[2] + 3], [p.chair[1] - 1, 126], [p.chair[1], 141]) : '');
+  let kb = '';
+  if (p.kb) {
+    const [x, y, over] = p.kb, u = over ? -1 : 1, q = (dx, dy) => [x + dx, y + dy * u];
+    kb = `<path class="grip" d="M${xy(q(-5, 9))}C${xy(q(-9, -3))} ${xy(q(9, -3))} ${xy(q(5, 9))}"/>` + path('kb', smooth([q(-6, 6), q(6, 6), q(12, 14), q(9, 25), q(-9, 25), q(-12, 14)]));
+  }
+  return `<svg viewBox="0 ${crop} 180 ${150 - crop}" aria-hidden="true">${path('pebble', pebble(seed, crop))}${props}${p.front ? leg(1) + leg(0) : arm(1) + leg(1)}${torso}<ellipse class="body" cx="${hx}" cy="${hy}" rx="10" ry="8.6" transform="rotate(${-p.ang} ${hx} ${hy})"/>${p.front ? arm(1) : leg(0)}${kb}${arm(0)}</svg>`;
 }
 
 export function findMove(name) {
@@ -108,5 +157,5 @@ export function picture(name) {
   const m = findMove(name);
   if (!m) return '';
   const crop = m.frames.every((p) => top(p) > 66) ? 58 : 0;
-  return `<div class="pics">${m.frames.map((p, i) => `<figure>${frame(p, crop)}<figcaption>${m.frames.length > 1 && i < 2 ? `${i + 1}. ` : ''}${p.cap}</figcaption></figure>`).join('')}</div><ol class="cues">${m.cues.map((c) => `<li>${c}</li>`).join('')}</ol>`;
+  return `<div class="pics">${m.frames.map((p, i) => `<figure>${frame(p, crop, name.length + i * 1.7)}<figcaption>${m.frames.length > 1 && i < 2 ? `${i + 1}. ` : ''}${p.cap}</figcaption></figure>`).join('')}</div><ol class="cues">${m.cues.map((c) => `<li>${c}</li>`).join('')}</ol>`;
 }
