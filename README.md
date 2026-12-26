@@ -8,15 +8,15 @@ Everything is saved in the browser on that phone and is never uploaded. Each per
 
 ## Publish it with GitHub Pages
 
-Settings > Pages > Deploy from a branch, then choose the branch and the `/docs` folder. The site is public to anyone with the address, but contains only the app and the plan. Private repositories need a paid GitHub plan for Pages.
+Settings > Pages > Deploy from a branch, then choose the branch and the `/ (root)` folder. The site is public to anyone with the address, but contains only the app and the plan. Private repositories need a paid GitHub plan for Pages.
 
 ## Work on it
 
     npm start    # http://localhost:3000
     npm test     # needs Node 22
 
-- `docs/plan.js` is the plan. Once someone edits the plan in the app, their phone uses the edited copy.
-- `docs/moves.js` draws the exercise pictures, matched on the exercise name.
-- `docs/store.js` saves and checks data; `docs/logic.js` holds the scoring rules.
-- `docs/sw.js` lists the files kept for offline use. Add new files there and raise the version in `CACHE`.
+- `plan.js` is the plan. Once someone edits the plan in the app, their phone uses the edited copy.
+- `moves.js` draws the exercise pictures, matched on the exercise name.
+- `store.js` saves and checks data; `logic.js` holds the scoring rules.
+- `sw.js` lists the files kept for offline use. Add new files there and raise the version in `CACHE`.
 - Improvement is your best against the best from your first session. Weighted lifts use an estimated one-rep max. A streak counts Monday-to-Sunday weeks that hit your goal.

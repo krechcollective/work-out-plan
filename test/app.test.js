@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import plan from '../docs/plan.js';
-import { openStore } from '../docs/store.js';
-import { findMove, picture } from '../docs/moves.js';
-import { weekly, pickDay, records, checkPlan } from '../docs/logic.js';
+import plan from '../plan.js';
+import { openStore } from '../store.js';
+import { findMove, picture } from '../moves.js';
+import { weekly, pickDay, records, checkPlan } from '../logic.js';
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v) }; };
 const started = (box = memory()) => { const s = openStore(box); s.begin({ figure: 'woman', level: 'beginner' }); return s; };
@@ -86,6 +86,6 @@ test('a full phone reports the failure', () => {
   assert.throws(() => s.addSession(squat('one', '2026-12-15', 30)), /would not save/);
 });
 test('every offline file exists', () => {
-  const list = /FILES = \[(.*?)\]/.exec(readFileSync(new URL('../docs/sw.js', import.meta.url)))[1].match(/'([^']+)'/g).map((x) => x.slice(1, -1));
-  for (const f of list) assert.ok(existsSync(new URL('../docs/' + f, import.meta.url)), f);
+  const list = /FILES = \[(.*?)\]/.exec(readFileSync(new URL('../sw.js', import.meta.url)))[1].match(/'([^']+)'/g).map((x) => x.slice(1, -1));
+  for (const f of list) assert.ok(existsSync(new URL('../' + f, import.meta.url)), f);
 });
