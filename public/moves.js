@@ -133,7 +133,7 @@ function frame(p, crop, seed) {
   const at = (d, side = 0) => [p.hip[0] + dir[0] * d + side, p.hip[1] + dir[1] * d];
   const s = p.front ? [-10, 10] : [0, 0], h = p.front ? [-5, 5] : [0, 0];
   const path = (cls, d) => `<path class="${cls}" d="${d}"/>`;
-  const arm = (i) => { const o = at(41, s[i]), j = joint(o, p.arms[i], 20); return path(i && !p.front ? 'far' : 'near', flow([o, j.mid, j.end], ARM)); };
+  const arm = (i) => { const o = at(41, s[i]), j = joint(o, p.arms[i], 20); return path(i && !p.front ? 'far' : 'near arm', flow([o, j.mid, j.end], ARM)); };
   const leg = (i) => { const l = p.legs[i], o = at(0, h[i]), j = joint(o, l, 28); return path(i && !p.front ? 'far' : 'near', flow([o, j.mid, j.end, [l[3] ?? l[0] + 11, l[4] ?? l[1] + 2]], LEG)); };
   const torso = path('body', flow([at(-1), at(22), at(51)], p.front ? [[0, 10], [0.35, 9], [0.74, 14], [0.9, 6], [1, 4]] : [[0, 9.4], [0.35, 7.6], [0.68, 10], [0.88, 6], [1, 4]]));
   const [hx, hy] = at(60).map((n) => n.toFixed(1));
