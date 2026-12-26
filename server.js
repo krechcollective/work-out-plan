@@ -4,13 +4,15 @@ import { dirname, join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { checkPlan, checkSets, validDate, records, newRecords, weekly, pickDay } from './logic.js';
+import { LEVELS, checkPlan, checkSets, validDate, records, newRecords, weekly, pickDay } from './logic.js';
 
 const root = dirname(fileURLToPath(import.meta.url));
-const FILES = { '/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css', '/manifest.json': 'manifest.json', '/icon.svg': 'icon.svg' };
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' };
+const FILES = { '/': 'index.html', '/app.js': 'app.js', '/moves.js': 'moves.js', '/style.css': 'style.css', '/manifest.json': 'manifest.json', '/icon.svg': 'icon.svg', '/geist.woff2': 'geist.woff2' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
+const BODY = ['weight', 'waist', 'hips'], TESTS = ['pushups', 'squats', 'plank'];
 const MONTH = 30 * 86400000;
 const hash = (t) => createHash('sha256').update(t).digest('hex');
+const levels = (o, fn) => Object.fromEntries(LEVELS.map((l) => [l, fn(o[l])]));
 class Bad extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 
 export function createApp(dbPath) {
@@ -21,6 +23,7 @@ export function createApp(dbPath) {
     CREATE TABLE IF NOT EXISTS logins(token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY, client_id TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id), day_id TEXT NOT NULL, day_name TEXT NOT NULL, date TEXT NOT NULL, minutes INTEGER NOT NULL, prs TEXT NOT NULL, UNIQUE(user_id, client_id));
     CREATE TABLE IF NOT EXISTS sets(id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, exercise TEXT NOT NULL, type TEXT NOT NULL, weight REAL NOT NULL, amount INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS checkins(user_id INTEGER NOT NULL REFERENCES users(id), date TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(user_id, date));
     CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);`);
   const q = (sql) => db.prepare(sql);
   const meta = (k) => q('SELECT v FROM meta WHERE k=?').get(k)?.v;
@@ -40,7 +43,7 @@ export function createApp(dbPath) {
     return { ok: true };
   }
 
-  function person(u, today) {
+  function person(u, today, mine) {
     const settings = JSON.parse(u.settings);
     const sessions = q('SELECT * FROM sessions WHERE user_id=? ORDER BY date DESC, id DESC').all(u.id);
     const rows = setRows(u.id);
@@ -52,6 +55,12 @@ export function createApp(dbPath) {
       today: pickDay(plan(), settings, sessions[0]?.day_id, today),
       doneToday: sessions.some((s) => s.date === today),
       records: records(rows),
+      // Body measurements stay private to their owner; the fitness tests are shared.
+      checkins: q('SELECT date, data FROM checkins WHERE user_id=? ORDER BY date').all(u.id).map((c) => {
+        const d = JSON.parse(c.data);
+        if (!mine) for (const k of BODY) delete d[k];
+        return { ...d, date: c.date };
+      }).filter((c) => Object.keys(c).length > 1),
       history: sessions.slice(0, 60).map((s) => ({ id: s.id, name: s.day_name, date: s.date, minutes: s.minutes, prs: JSON.parse(s.prs), sets: bySession[s.id] ?? [] })),
     };
   }
@@ -70,7 +79,7 @@ export function createApp(dbPath) {
       if (q('SELECT 1 FROM users WHERE name=?').get(name)) throw new Bad(409, 'That name is taken.');
       const salt = randomBytes(16).toString('hex');
       const r = q('INSERT INTO users(name,salt,pass,settings) VALUES(?,?,?,?)').run(name, salt, scryptSync(pass, salt, 64).toString('hex'),
-        JSON.stringify({ mode: 'rotation', goal: 3, week: Array(7).fill(null) }));
+        JSON.stringify({ mode: 'weekday', goal: 5, level: n === 0 ? 'advanced' : 'beginner', week: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((d) => (plan().days.some((x) => x.id === d) ? d : null)) }));
       return login(res, Number(r.lastInsertRowid), secure);
     },
     'POST /api/login': (b, { res, secure }) => {
@@ -98,7 +107,7 @@ export function createApp(dbPath) {
       const today = url.searchParams.get('today');
       if (!validDate(today)) throw new Bad(400, 'Bad date.');
       const users = q('SELECT * FROM users ORDER BY id').all();
-      return { me: user.id, plan: plan(), people: users.map((u) => person(u, today)), invite: users.length < 2 ? meta('invite') : null };
+      return { me: user.id, plan: plan(), people: users.map((u) => person(u, today, u.id === user.id)), start: meta('start') ?? null, invite: users.length < 2 ? meta('invite') : null };
     },
     'POST /api/sessions': (b, { user }) => {
       const err = checkSets(b.sets);
@@ -127,15 +136,33 @@ export function createApp(dbPath) {
     },
     'POST /api/settings': (b, { user }) => {
       const ids = plan().days.map((d) => d.id);
-      if (!['rotation', 'weekday'].includes(b.mode) || !Number.isInteger(b.goal) || b.goal < 1 || b.goal > 7 ||
+      if (!['rotation', 'weekday'].includes(b.mode) || !LEVELS.includes(b.level) || !Number.isInteger(b.goal) || b.goal < 1 || b.goal > 7 ||
         !Array.isArray(b.week) || b.week.length !== 7 || !b.week.every((d) => d === null || ids.includes(d))) throw new Bad(400, 'Check your schedule settings.');
-      q('UPDATE users SET settings=? WHERE id=?').run(JSON.stringify({ mode: b.mode, goal: b.goal, week: b.week }), user.id);
+      q('UPDATE users SET settings=? WHERE id=?').run(JSON.stringify({ mode: b.mode, level: b.level, goal: b.goal, week: b.week }), user.id);
+      return { ok: true };
+    },
+    'POST /api/challenge': (b) => {
+      if (!validDate(b.start)) throw new Bad(400, 'Pick a start date.');
+      setMeta('start', b.start);
+      return { ok: true };
+    },
+    'POST /api/checkins': (b, { user }) => {
+      if (!validDate(b.date)) throw new Bad(400, 'Bad date.');
+      const data = {};
+      for (const k of [...BODY, ...TESTS]) {
+        if (b[k] === undefined || b[k] === null) continue;
+        if (typeof b[k] !== 'number' || !(b[k] > 0) || b[k] > 5000) throw new Bad(400, 'Check-in numbers must be above zero.');
+        data[k] = b[k];
+      }
+      if (!Object.keys(data).length) throw new Bad(400, 'Fill in at least one number.');
+      q('INSERT INTO checkins VALUES(?,?,?) ON CONFLICT(user_id,date) DO UPDATE SET data=excluded.data').run(user.id, b.date, JSON.stringify(data));
       return { ok: true };
     },
     'POST /api/plan': (b) => {
       const err = checkPlan(b);
       if (err) throw new Bad(400, err);
-      setMeta('plan', JSON.stringify({ name: b.name, days: b.days.map((d) => ({ id: d.id, name: d.name.trim(), exercises: d.exercises.map(({ name, type, sets, target, rest }) => ({ name: name.trim(), type, sets, target, rest })) })) }));
+      setMeta('plan', JSON.stringify({ name: b.name, days: b.days.map((d) => ({ id: d.id, name: d.name.trim(), ...levels(d, (v) => v ?? ''),
+        exercises: d.exercises.map((e) => ({ name: e.name.trim(), type: e.type, rest: e.rest, ...levels(e, (v) => ({ sets: v.sets, target: v.target, note: v.note ?? '' })) })) })) }));
       return { ok: true };
     },
   };

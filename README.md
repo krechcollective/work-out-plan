@@ -25,7 +25,10 @@ Back up the database file: it holds every account and workout.
 
 ## How it decides things
 
-- **Today's workout:** the next in rotation after your last finished one, or a fixed weekday map (Settings).
+- **Today's workout:** the plan's Monday-to-Sunday schedule, or the next in rotation (Settings).
 - **Improvement:** your best against the best from your first session of that exercise. Weighted lifts use estimated one-rep max.
 - **Streak:** Monday-to-Sunday weeks in a row that hit your weekly goal.
+- **Levels:** the first account starts as advanced and the second as beginner. Each can change it in Settings.
+- **Check-ins:** fitness tests are shared; body measurements are only sent to their owner.
+- **Pictures:** drawn by `public/moves.js`, matched on the exercise name.
 - **Plan:** `plan.json` only seeds a new database. After that, edit it in the Plan tab.

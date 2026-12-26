@@ -1,9 +1,11 @@
 // Pure rules: validation, records, streaks, and picking the day's workout.
-export const TYPES = ['weight', 'reps', 'time'];
+export const TYPES = ['weight', 'reps', 'time', 'easy'];
+export const LEVELS = ['advanced', 'beginner'];
 export const key = (name) => name.trim().toLowerCase().replace(/\s+/g, ' ');
 const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 const text = (v, max) => typeof v === 'string' && v.trim().length > 0 && v.length <= max;
 const DAY = 86400000;
+const note = (v) => v === undefined || (typeof v === 'string' && v.length <= 200);
 
 export function validDate(d) {
   if (!/^\d{4}-\d\d-\d\d$/.test(d ?? '')) return false;
@@ -16,10 +18,12 @@ export function checkPlan(p) {
   if (new Set(p.days.map((d) => d?.id)).size !== p.days.length) return 'Workout ids must be unique.';
   for (const d of p.days) {
     if (!text(d?.id, 40) || !text(d.name, 60)) return 'Every workout needs a name.';
+    if (!LEVELS.every((l) => note(d[l]))) return `The notes for ${d.name} are too long.`;
     if (!Array.isArray(d.exercises) || !int(d.exercises.length, 1, 30)) return `${d.name} needs 1 to 30 exercises.`;
     if (new Set(d.exercises.map((e) => key(String(e?.name)))).size !== d.exercises.length) return `${d.name} lists an exercise twice.`;
     for (const e of d.exercises) {
-      if (!text(e.name, 60) || !TYPES.includes(e.type) || !int(e.sets, 1, 20) || !text(e.target, 20) || !int(e.rest, 0, 900))
+      if (!text(e.name, 60) || !TYPES.includes(e.type) || !int(e.rest, 0, 900) ||
+        !LEVELS.every((l) => int(e[l]?.sets, 1, 20) && text(e[l].target, 40) && note(e[l].note)))
         return `Check the settings for ${e.name || 'the unnamed exercise'} in ${d.name}.`;
     }
   }
@@ -44,6 +48,7 @@ export const score = (s) =>
 export function records(rows) {
   const out = {};
   for (const r of rows) {
+    if (r.type === 'easy') continue; // recovery work is not a contest
     const k = r.type + ':' + key(r.exercise), v = score(r);
     const e = (out[k] ??= { exercise: r.exercise, type: r.type, first: v, firstSession: r.session_id, best: v, weight: r.weight, amount: r.amount, date: r.date });
     if (r.session_id === e.firstSession) e.first = Math.max(e.first, v);
