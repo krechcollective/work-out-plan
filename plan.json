@@ -1,0 +1,15 @@
+{
+  "name": "Starter plan (placeholder)",
+  "days": [
+    { "id": "a", "name": "Full Body A", "exercises": [
+      { "name": "Goblet Squat", "type": "weight", "sets": 3, "target": "8-12", "rest": 90 },
+      { "name": "Dumbbell Bench Press", "type": "weight", "sets": 3, "target": "8-12", "rest": 90 },
+      { "name": "Dumbbell Row", "type": "weight", "sets": 3, "target": "8-12", "rest": 90 },
+      { "name": "Plank", "type": "time", "sets": 3, "target": "30", "rest": 45 } ] },
+    { "id": "b", "name": "Full Body B", "exercises": [
+      { "name": "Romanian Deadlift", "type": "weight", "sets": 3, "target": "8-12", "rest": 90 },
+      { "name": "Overhead Press", "type": "weight", "sets": 3, "target": "8-12", "rest": 90 },
+      { "name": "Push-up", "type": "reps", "sets": 3, "target": "8-15", "rest": 60 },
+      { "name": "Side Plank", "type": "time", "sets": 2, "target": "20", "rest": 45 } ] }
+  ]
+}
