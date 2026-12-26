@@ -1,9 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createApp } from '../server.js';
-import { readFileSync } from 'node:fs';
-import { findMove, picture } from '../public/moves.js';
-import { weekly, pickDay, records, checkPlan } from '../logic.js';
+import { existsSync, readFileSync } from 'node:fs';
+import plan from '../docs/plan.js';
+import { openStore } from '../docs/store.js';
+import { findMove, picture } from '../docs/moves.js';
+import { weekly, pickDay, records, checkPlan } from '../docs/logic.js';
+
+const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v) }; };
+const started = (box = memory()) => { const s = openStore(box); s.begin({ figure: 'woman', level: 'beginner' }); return s; };
+const squat = (id, date, weight, dayId = 'tue') => ({ id, dayId, name: 'Lower', date, minutes: 30, sets: [{ exercise: 'Goblet squats', type: 'weight', weight, amount: 10 }] });
 
 test('streaks ignore an unfinished current week and break on a miss', () => {
   const d = ['2026-12-07', '2026-12-09', '2026-12-14', '2026-12-16', '2026-12-22'];
@@ -11,68 +16,76 @@ test('streaks ignore an unfinished current week and break on a miss', () => {
   assert.equal(weekly(d.slice(0, 2), '2026-12-26', 2).streak, 0);
 });
 test('workout picking', () => {
-  const plan = { days: [{ id: 'a' }, { id: 'b' }] }, r = { mode: 'rotation' };
-  assert.equal(pickDay(plan, r, undefined, '2026-12-26'), 'a');
-  assert.equal(pickDay(plan, r, 'a', '2026-12-26'), 'b');
-  assert.equal(pickDay(plan, r, 'b', '2026-12-26'), 'a');
+  const p = { days: [{ id: 'a' }, { id: 'b' }] }, r = { mode: 'rotation' };
+  assert.equal(pickDay(p, r, undefined, '2026-12-26'), 'a');
+  assert.equal(pickDay(p, r, 'a', '2026-12-26'), 'b');
+  assert.equal(pickDay(p, r, 'b', '2026-12-26'), 'a');
   const w = { mode: 'weekday', week: ['b', null, null, null, null, null, null] };
-  assert.equal(pickDay(plan, w, 'a', '2026-12-21'), 'b');
-  assert.equal(pickDay(plan, w, 'a', '2026-12-22'), null);
+  assert.equal(pickDay(p, w, 'a', '2026-12-21'), 'b');
+  assert.equal(pickDay(p, w, 'a', '2026-12-22'), null);
 });
 test('improvement is measured from the best set of the first session', () => {
   const s = (session_id, weight) => ({ session_id, weight, amount: 1, type: 'weight', exercise: 'Squat', date: '' });
   assert.equal(records([s(1, 80), s(1, 100), s(2, 110)])['weight:squat'].gain, 10);
 });
 test('the shipped plan is valid and every exercise has a picture', () => {
-  const p = JSON.parse(readFileSync(new URL('../plan.json', import.meta.url)));
-  assert.equal(checkPlan(p), null);
-  assert.equal(p.days.length, 7);
-  for (const d of p.days) for (const e of d.exercises) for (const who of ['woman', 'man']) {
+  assert.equal(checkPlan(plan), null);
+  assert.equal(plan.days.length, 7);
+  for (const d of plan.days) for (const e of d.exercises) for (const who of ['woman', 'man']) {
     assert.ok(findMove(e.name), e.name);
     assert.doesNotMatch(picture(e.name, who), /NaN|undefined/, e.name);
   }
 });
-test('a kettlebell pressed overhead is drawn above the hand', () => {
+test('a pressed kettlebell is drawn above the hand', () => {
   for (const f of findMove('Single-arm KB floor press').frames) assert.equal(f.kb[2], 1);
 });
 test('plan validation', () => assert.match(checkPlan({ name: 'x', days: [{ id: 'a', name: 'A', exercises: [] }] }), /needs 1/));
 
-test('accounts, logging, records and privacy over HTTP', async (t) => {
-  const srv = createApp(':memory:').listen(0);
-  t.after(() => srv.close());
-  const base = `http://localhost:${srv.address().port}/api/`;
-  const call = async (path, data, cookie = '') => {
-    const r = await fetch(base + path, { headers: { cookie, 'Content-Type': 'application/json' }, ...(data && { method: 'POST', body: JSON.stringify(data) }) });
-    return { status: r.status, body: await r.json(), cookie: r.headers.get('set-cookie')?.split(';')[0] };
-  };
-  const date = new Date().toISOString().slice(0, 10), state = 'state?today=' + date;
-  assert.equal((await call(state)).status, 401);
-  const a = await call('signup', { name: 'One', password: 'password1', figure: 'woman' });
-  assert.equal((await call('signup', { name: 'Two', password: 'password2', invite: 'WRONG', figure: 'woman' })).status, 403);
-  const { invite } = (await call(state, null, a.cookie)).body;
-  const b = await call('signup', { name: 'Two', password: 'password2', invite, figure: 'woman' });
-  assert.equal(b.status, 200);
-  assert.equal((await call('signup', { name: 'Three', password: 'password3', invite, figure: 'woman' })).status, 403);
-  assert.equal((await call('login', { name: 'one', password: 'nope' })).status, 401);
-  assert.equal((await call('login', { name: 'one', password: 'password1', figure: 'woman' })).status, 200);
-
-  const w = (clientId, weight) => ({ clientId, dayId: 'mon', date, minutes: 30, sets: [{ exercise: 'Goblet Squat', type: 'weight', weight, amount: 10 }] });
-  assert.deepEqual((await call('sessions', w('1', 50), a.cookie)).body.prs, []);
-  assert.deepEqual((await call('sessions', w('2', 55), a.cookie)).body.prs, ['Goblet Squat']);
-  await call('sessions', w('2', 55), a.cookie);
-  const seen = (await call(state, null, b.cookie)).body.people[0];
-  assert.equal(seen.total, 2);
-  assert.equal(seen.today, ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][new Date(date).getUTCDay()]);
-  assert.equal(seen.settings.level, 'advanced');
-  assert.equal((await call('settings', { ...seen.settings, figure: 'man' }, a.cookie)).status, 200);
-  assert.equal((await call('settings', { ...seen.settings, figure: 'x' }, a.cookie)).status, 400);
-  assert.equal((await call(state, null, b.cookie)).body.people[0].settings.figure, 'man');
-  await call('checkins', { date, weight: 180, pushups: 30 }, a.cookie);
-  assert.deepEqual((await call(state, null, b.cookie)).body.people[0].checkins, [{ date, pushups: 30 }]);
-  assert.equal((await call(state, null, a.cookie)).body.people[0].checkins[0].weight, 180);
-  assert.equal((await call('challenge', { start: date }, b.cookie)).status, 200);
-  assert.equal(seen.records['weight:goblet squat'].gain, 10);
-  assert.equal(seen.pass, undefined);
-  assert.equal((await call('sessions/delete', { id: seen.history[0].id }, b.cookie)).status, 404);
-  assert.equal((await call('sessions', { ...w('3', 0) }, a.cookie)).status, 400);
+test('workouts survive reopening, never double up, and set records', () => {
+  const box = memory();
+  assert.equal(openStore(box).state('2026-12-22'), null);
+  const s = started(box);
+  s.addSession(squat('one', '2026-12-15', 30));
+  s.addSession(squat('two', '2026-12-22', 33));
+  s.addSession(squat('two', '2026-12-22', 33));
+  const st = openStore(box).state('2026-12-22');
+  assert.equal(st.total, 2);
+  assert.equal(st.today, 'tue');
+  assert.equal(st.doneToday, true);
+  assert.deepEqual(st.history.map((h) => h.prs), [['Goblet squats'], []]);
+  assert.equal(st.records['weight:goblet squats'].gain, 10);
+  s.removeSession('two');
+  assert.equal(s.state('2026-12-22').total, 1);
+  assert.throws(() => s.addSession({ ...squat('x', '2026-12-22', 30), sets: [] }), /at least one set/);
+});
+test('starting again does not wipe saved workouts', () => {
+  const s = started();
+  s.addSession(squat('one', '2026-12-15', 30));
+  s.begin({ figure: 'man', level: 'advanced' });
+  assert.equal(s.state('2026-12-15').total, 1);
+});
+test('a backup restores exactly, and a bad file changes nothing', () => {
+  const s = started();
+  s.addSession(squat('one', '2026-12-15', 30));
+  s.saveCheckin({ date: '2026-12-15', pushups: 12 });
+  s.saveStart('2026-12-14');
+  const file = s.backup(), other = openStore(memory());
+  other.restore(file);
+  assert.equal(other.backup(), file);
+  for (const bad of ['nope', '{}', 'null', file.replace('"goal": 5', '"goal": 50'), file.replace('"id": "one"', '"id": "<b>"')]) assert.throws(() => other.restore(bad), Error);
+  assert.equal(other.backup(), file);
+});
+test('removing a workout from the plan clears it from the week', () => {
+  const s = started();
+  s.savePlan({ ...plan, days: plan.days.filter((d) => d.id !== 'mon') });
+  assert.equal(s.state('2026-12-21').today, null);
+});
+test('a full phone reports the failure', () => {
+  const box = memory(), s = started(box);
+  box.setItem = () => { throw new Error('quota'); };
+  assert.throws(() => s.addSession(squat('one', '2026-12-15', 30)), /would not save/);
+});
+test('every offline file exists', () => {
+  const list = /FILES = \[(.*?)\]/.exec(readFileSync(new URL('../docs/sw.js', import.meta.url)))[1].match(/'([^']+)'/g).map((x) => x.slice(1, -1));
+  for (const f of list) assert.ok(existsSync(new URL('../docs/' + f, import.meta.url)), f);
 });

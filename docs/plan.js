@@ -1,4 +1,5 @@
-{
+// The 40-day plan. Edits made in the app are saved on the phone and take over from this.
+export default {
  "name": "40-Day Couples Muscle-Building Challenge",
  "days": [
   {
@@ -598,4 +599,4 @@
    ]
   }
  ]
-}
+};

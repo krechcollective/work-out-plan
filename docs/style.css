@@ -1,4 +1,4 @@
-@font-face{font-family:Geist;src:url(/geist.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:Geist;src:url(geist.woff2) format("woff2");font-weight:100 900;font-display:swap}
 :root{--bg:#efedea;--card:#fff;--ink:#1f1c1a;--mute:#6d645e;--line:#ded8d2;--coral:#ff7a56;--on:#1f1c1a;--deep:#b04426;--soft:#ffe6dd;--clay:#b08a77;--haze:#cbb5a8;--pebble:#f8e5d8;color-scheme:light dark}
 @media(prefers-color-scheme:dark){:root{--bg:#1d1916;--card:#2a2420;--ink:#f5efea;--mute:#b8aaa0;--line:#443a34;--deep:#ff9a7c;--soft:#4a2c21;--haze:#6a5144;--pebble:#8b6c5c}}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -44,3 +44,5 @@ figure svg{width:100%;display:block;margin:auto}figcaption{font-size:14px;color:
 .cues{margin:8px 0;padding-left:22px;font-size:15px}.cues li{margin:3px 0}
 .ex{border-bottom:1px solid var(--line);padding:9px 0}.ex summary{display:flex;justify-content:space-between;gap:10px}.ex summary::before{content:"+";color:var(--deep);font-weight:700}.ex[open] summary::before{content:"–"}.ex summary span:first-of-type{flex:1}
 fieldset{min-width:0}.card fieldset.card{padding:0;border-radius:0}
+.file{position:relative;display:flex;align-items:center;justify-content:center;min-height:46px;border:1px solid var(--line);border-radius:23px;font-size:16px;font-weight:500;color:var(--ink);cursor:pointer}.file input{position:absolute;inset:0;opacity:0;height:100%;cursor:pointer}.file:focus-within{outline:3px solid var(--deep);outline-offset:2px}.welcome main{padding-top:8vh}.welcome .file{color:#fff;border-color:#ffffff66;background:#ffffff22}.welcome .card{margin-top:16px}
+.gain{white-space:nowrap;text-align:right}
