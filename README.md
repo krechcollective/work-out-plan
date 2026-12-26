@@ -21,6 +21,8 @@ Use any host that runs Node and keeps a disk between deploys, served over HTTPS.
 | `SETUP_CODE` | Required to create the first account. Set it on any public address. |
 | `PORT` | Port to listen on (default 3000). |
 
+`render.yaml` sets all of this up on Render: choose New > Blueprint, pick this repository and branch, and enter a setup code of your own.
+
 Back up the database file: it holds every account and workout.
 
 ## How it decides things
