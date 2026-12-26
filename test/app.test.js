@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../server.js';
 import { readFileSync } from 'node:fs';
-import { findMove } from '../public/moves.js';
+import { findMove, picture } from '../public/moves.js';
 import { weekly, pickDay, records, checkPlan } from '../logic.js';
 
 test('streaks ignore an unfinished current week and break on a miss', () => {
@@ -27,7 +27,10 @@ test('the shipped plan is valid and every exercise has a picture', () => {
   const p = JSON.parse(readFileSync(new URL('../plan.json', import.meta.url)));
   assert.equal(checkPlan(p), null);
   assert.equal(p.days.length, 7);
-  for (const d of p.days) for (const e of d.exercises) assert.ok(findMove(e.name), e.name);
+  for (const d of p.days) for (const e of d.exercises) for (const who of ['woman', 'man']) {
+    assert.ok(findMove(e.name), e.name);
+    assert.doesNotMatch(picture(e.name, who), /NaN|undefined/, e.name);
+  }
 });
 test('a kettlebell pressed overhead is drawn above the hand', () => {
   for (const f of findMove('Single-arm KB floor press').frames) assert.equal(f.kb[2], 1);
@@ -44,14 +47,14 @@ test('accounts, logging, records and privacy over HTTP', async (t) => {
   };
   const date = new Date().toISOString().slice(0, 10), state = 'state?today=' + date;
   assert.equal((await call(state)).status, 401);
-  const a = await call('signup', { name: 'One', password: 'password1' });
-  assert.equal((await call('signup', { name: 'Two', password: 'password2', invite: 'WRONG' })).status, 403);
+  const a = await call('signup', { name: 'One', password: 'password1', figure: 'woman' });
+  assert.equal((await call('signup', { name: 'Two', password: 'password2', invite: 'WRONG', figure: 'woman' })).status, 403);
   const { invite } = (await call(state, null, a.cookie)).body;
-  const b = await call('signup', { name: 'Two', password: 'password2', invite });
+  const b = await call('signup', { name: 'Two', password: 'password2', invite, figure: 'woman' });
   assert.equal(b.status, 200);
-  assert.equal((await call('signup', { name: 'Three', password: 'password3', invite })).status, 403);
+  assert.equal((await call('signup', { name: 'Three', password: 'password3', invite, figure: 'woman' })).status, 403);
   assert.equal((await call('login', { name: 'one', password: 'nope' })).status, 401);
-  assert.equal((await call('login', { name: 'one', password: 'password1' })).status, 200);
+  assert.equal((await call('login', { name: 'one', password: 'password1', figure: 'woman' })).status, 200);
 
   const w = (clientId, weight) => ({ clientId, dayId: 'mon', date, minutes: 30, sets: [{ exercise: 'Goblet Squat', type: 'weight', weight, amount: 10 }] });
   assert.deepEqual((await call('sessions', w('1', 50), a.cookie)).body.prs, []);
@@ -61,6 +64,9 @@ test('accounts, logging, records and privacy over HTTP', async (t) => {
   assert.equal(seen.total, 2);
   assert.equal(seen.today, ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][new Date(date).getUTCDay()]);
   assert.equal(seen.settings.level, 'advanced');
+  assert.equal((await call('settings', { ...seen.settings, figure: 'man' }, a.cookie)).status, 200);
+  assert.equal((await call('settings', { ...seen.settings, figure: 'x' }, a.cookie)).status, 400);
+  assert.equal((await call(state, null, b.cookie)).body.people[0].settings.figure, 'man');
   await call('checkins', { date, weight: 180, pushups: 30 }, a.cookie);
   assert.deepEqual((await call(state, null, b.cookie)).body.people[0].checkins, [{ date, pushups: 30 }]);
   assert.equal((await call(state, null, a.cookie)).body.people[0].checkins[0].weight, 180);

@@ -12,6 +12,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.
 const BODY = ['weight', 'waist', 'hips'], TESTS = ['pushups', 'squats', 'plank'];
 const MONTH = 30 * 86400000;
 const hash = (t) => createHash('sha256').update(t).digest('hex');
+const FIGURES = ['woman', 'man'];
 const levels = (o, fn) => Object.fromEntries(LEVELS.map((l) => [l, fn(o[l])]));
 class Bad extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 
@@ -44,7 +45,7 @@ export function createApp(dbPath) {
   }
 
   function person(u, today, mine) {
-    const settings = JSON.parse(u.settings);
+    const settings = { figure: 'woman', ...JSON.parse(u.settings) }; // accounts made before figures existed
     const sessions = q('SELECT * FROM sessions WHERE user_id=? ORDER BY date DESC, id DESC').all(u.id);
     const rows = setRows(u.id);
     const bySession = {};
@@ -76,10 +77,11 @@ export function createApp(dbPath) {
       const name = String(b.name ?? '').trim(), pass = String(b.password ?? '');
       if (!name || name.length > 30) throw new Bad(400, 'Enter a name of up to 30 characters.');
       if (pass.length < 8 || pass.length > 200) throw new Bad(400, 'Use a password of at least 8 characters.');
+      if (!FIGURES.includes(b.figure)) throw new Bad(400, 'Choose a woman or a man for the exercise pictures.');
       if (q('SELECT 1 FROM users WHERE name=?').get(name)) throw new Bad(409, 'That name is taken.');
       const salt = randomBytes(16).toString('hex');
       const r = q('INSERT INTO users(name,salt,pass,settings) VALUES(?,?,?,?)').run(name, salt, scryptSync(pass, salt, 64).toString('hex'),
-        JSON.stringify({ mode: 'weekday', goal: 5, level: n === 0 ? 'advanced' : 'beginner', week: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((d) => (plan().days.some((x) => x.id === d) ? d : null)) }));
+        JSON.stringify({ mode: 'weekday', goal: 5, figure: b.figure, level: n === 0 ? 'advanced' : 'beginner', week: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((d) => (plan().days.some((x) => x.id === d) ? d : null)) }));
       return login(res, Number(r.lastInsertRowid), secure);
     },
     'POST /api/login': (b, { res, secure }) => {
@@ -136,9 +138,9 @@ export function createApp(dbPath) {
     },
     'POST /api/settings': (b, { user }) => {
       const ids = plan().days.map((d) => d.id);
-      if (!['rotation', 'weekday'].includes(b.mode) || !LEVELS.includes(b.level) || !Number.isInteger(b.goal) || b.goal < 1 || b.goal > 7 ||
+      if (!['rotation', 'weekday'].includes(b.mode) || !LEVELS.includes(b.level) || !FIGURES.includes(b.figure) || !Number.isInteger(b.goal) || b.goal < 1 || b.goal > 7 ||
         !Array.isArray(b.week) || b.week.length !== 7 || !b.week.every((d) => d === null || ids.includes(d))) throw new Bad(400, 'Check your schedule settings.');
-      q('UPDATE users SET settings=? WHERE id=?').run(JSON.stringify({ mode: b.mode, level: b.level, goal: b.goal, week: b.week }), user.id);
+      q('UPDATE users SET settings=? WHERE id=?').run(JSON.stringify({ mode: b.mode, level: b.level, figure: b.figure, goal: b.goal, week: b.week }), user.id);
       return { ok: true };
     },
     'POST /api/challenge': (b) => {

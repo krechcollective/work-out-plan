@@ -93,7 +93,8 @@ function smooth(p) {
 
 // One flowing shape along a line of joints. Corners are rounded, and the width swells and
 // narrows between stops: [distance along the line 0-1, radius].
-function flow(joints, stops) {
+// Clothes reuse the limb's own outline: `to` stops part-way along and `grow` adds a little width.
+function flow(joints, stops, to = 1, grow = 0) {
   const line = [joints[0]];
   for (let i = 1; i < joints.length - 1; i++) {
     const [p, q, r] = [joints[i - 1], joints[i], joints[i + 1]];
@@ -109,15 +110,28 @@ function flow(joints, stops) {
   const width = (t) => { let i = 1; while (i < stops.length - 1 && stops[i][0] < t) i++; const [a, b] = [stops[i - 1], stops[i]], k = (t - a[0]) / (b[0] - a[0]); return mix(a[1], b[1], k * k * (3 - 2 * k)); };
   const N = 22, left = [], right = [];
   for (let i = 0; i <= N; i++) {
-    const t = i / N, c = spot(t * total), q = spot(Math.min(t * total + 1, total)), o = spot(Math.max(t * total - 1, 0));
-    const l = Math.hypot(q[0] - o[0], q[1] - o[1]) || 1, r = width(t), n = [(-(q[1] - o[1]) / l) * r, ((q[0] - o[0]) / l) * r];
+    const t = (i / N) * to, c = spot(t * total), q = spot(Math.min(t * total + 1, total)), o = spot(Math.max(t * total - 1, 0));
+    const l = Math.hypot(q[0] - o[0], q[1] - o[1]) || 1, r = width(t) + grow, n = [(-(q[1] - o[1]) / l) * r, ((q[0] - o[0]) / l) * r];
     left.push([c[0] + n[0], c[1] + n[1]]); right.unshift([c[0] - n[0], c[1] - n[1]]);
   }
-  const r0 = width(0).toFixed(1), r1 = width(1).toFixed(1);
+  const r0 = (width(0) + grow).toFixed(1), r1 = (width(to) + grow).toFixed(1);
   return `M${left.map(xy).join('L')}A${r1} ${r1} 0 0 0 ${xy(right[0])}L${right.slice(1).map(xy).join('L')}A${r0} ${r0} 0 0 0 ${xy(left[0])}Z`;
 }
-const LEG = [[0, 8.6], [0.2, 9], [0.42, 5.8], [0.58, 6.6], [0.82, 3.6], [1, 4]];
-const ARM = [[0, 5.8], [0.25, 5.4], [0.5, 4], [0.68, 4.4], [0.88, 3], [1, 4.2]];
+const PROP = [[0, 2.6], [0.5, 3.2], [1, 2.6]];
+
+// The two people. Torso stops: [distance up from the hip, depth in front, depth behind].
+const PEOPLE = {
+  woman: {
+    leg: [[0, 9.6], [0.18, 9.6], [0.42, 5.8], [0.56, 6.4], [0.8, 3.3], [0.88, 3.7], [1, 2.7]], arm: [[0, 4.7], [0.25, 4.4], [0.46, 3.4], [0.6, 3.7], [0.84, 2.4], [0.93, 3.2], [1, 1.9]],
+    side: [[-8, 6, 8], [2, 8, 10], [16, 6, 6], [29, 9.5, 7], [37, 8, 7.5], [44, 4.5, 5], [48, 3, 3.3], [55, 3, 3.3]], front: [[-8, 8], [2, 11], [17, 7.5], [30, 10], [40, 12], [45, 6], [48, 3.3], [55, 3.3]],
+    top: [21, 40], waist: 10, pants: 0.7, sleeve: 0,
+  },
+  man: {
+    leg: [[0, 9.2], [0.18, 9.2], [0.42, 6.2], [0.56, 7], [0.8, 3.8], [0.88, 4.1], [1, 3]], arm: [[0, 6.2], [0.25, 5.8], [0.46, 4.2], [0.6, 4.8], [0.84, 3], [0.93, 3.8], [1, 2.3]],
+    side: [[-8, 6, 8], [2, 8, 9], [16, 7.5, 7], [30, 10, 8.5], [38, 9, 9], [44, 5, 6], [48, 3.8, 4.2], [55, 3.6, 4]], front: [[-8, 8], [2, 10], [17, 9.5], [30, 13], [40, 14.5], [45, 7.5], [48, 4.2], [55, 4]],
+    top: [2, 43], waist: 5, pants: 0.36, sleeve: 0.3,
+  },
+};
 
 // A pebble-like backdrop, a little different for every picture.
 function pebble(seed, crop) {
@@ -128,34 +142,80 @@ function pebble(seed, crop) {
 // Highest point of a pose, used to crop the empty space above floor exercises.
 const top = (p) => Math.min(p.hip[1] - Math.sin((p.ang * Math.PI) / 180) * 59 - 9, ...p.arms.map((a) => a[1]), ...p.legs.map((l) => l[4] ?? l[1]), p.kb?.[2] ? p.kb[1] - 22 : 150);
 
-function frame(p, crop, seed) {
-  const a = (p.ang * Math.PI) / 180, dir = [Math.cos(a), -Math.sin(a)];
+function frame(p, crop, seed, who) {
+  const W = PEOPLE[who], a = (p.ang * Math.PI) / 180, dir = [Math.cos(a), -Math.sin(a)], fwd = [Math.sin(a), Math.cos(a)];
   const at = (d, side = 0) => [p.hip[0] + dir[0] * d + side, p.hip[1] + dir[1] * d];
-  const s = p.front ? [-10, 10] : [0, 0], h = p.front ? [-5, 5] : [0, 0];
+  const local = (u, v) => [p.hip[0] + dir[0] * u + fwd[0] * v, p.hip[1] + dir[1] * u + fwd[1] * v];
+  const s = p.front ? (who === 'man' ? [-11, 11] : [-9.5, 9.5]) : [0, 0], h = p.front ? [-5, 5] : [0, 0];
   const path = (cls, d) => `<path class="${cls}" d="${d}"/>`;
-  const arm = (i) => { const o = at(41, s[i]), j = joint(o, p.arms[i], 20); return path(i && !p.front ? 'far' : 'near arm', flow([o, j.mid, j.end], ARM)); };
-  const leg = (i) => { const l = p.legs[i], o = at(0, h[i]), j = joint(o, l, 28); return path(i && !p.front ? 'far' : 'near', flow([o, j.mid, j.end, [l[3] ?? l[0] + 11, l[4] ?? l[1] + 2]], LEG)); };
-  const torso = path('body', flow([at(-1), at(22), at(51)], p.front ? [[0, 10], [0.35, 9], [0.74, 14], [0.9, 6], [1, 4]] : [[0, 9.4], [0.35, 7.6], [0.68, 10], [0.88, 6], [1, 4]]));
-  const [hx, hy] = at(60).map((n) => n.toFixed(1));
-  const bar = (...q) => path('prop', flow(q, [[0, 2.6], [0.5, 3.2], [1, 2.6]]));
+
+  const arm = (i) => {
+    const g = p.arms[i], o = at(40, s[i]), j = joint(o, g, 20), far = i && !p.front ? ' far' : '';
+    const l = Math.hypot(j.end[0] - j.mid[0], j.end[1] - j.mid[1]) || 1;
+    // Hands lie flat on the floor, close around the kettlebell, and otherwise follow the forearm.
+    const reach = p.kb && Math.hypot(p.kb[0] - g[0], p.kb[1] - g[1]) < 1 ? 1.5 : 6;
+    const tip = !p.front && g[1] >= 134 ? [j.end[0] + (dir[0] < 0 ? -7 : 7), Math.max(j.end[1], 137.5)] : [j.end[0] + ((j.end[0] - j.mid[0]) / l) * reach, j.end[1] + ((j.end[1] - j.mid[1]) / l) * reach];
+    const line = [o, j.mid, j.end, tip];
+    return path('skin limb' + far, flow(line, W.arm)) + (W.sleeve ? path('top' + far, flow(line, W.arm, W.sleeve, 1)) : '');
+  };
+  const leg = (i) => {
+    const l = p.legs[i], j = joint(at(0, h[i]), l, 28), far = i && !p.front ? ' far' : '';
+    const line = [at(0, h[i]), j.mid, j.end, [l[3] ?? l[0] + 11, l[4] ?? l[1] + 3]];
+    return path('skin' + far, flow(line, W.leg)) + path('pants' + far, flow(line, W.leg, W.pants, 0.5));
+  };
+
+  // A slice of the torso, so clothes follow the body's own outline. `dip` curves the top edge.
+  const slice = (from, to, grow = 0, dip = 0) => {
+    const stops = p.front ? W.front.map(([u, w]) => [u, w, w]) : W.side, f = [], b = [];
+    for (let n = 0; n <= 14; n++) {
+      const u = mix(from, to, n / 14); let i = 1; while (i < stops.length - 1 && stops[i][0] < u) i++;
+      const [q, z] = [stops[i - 1], stops[i]], t = (u - q[0]) / (z[0] - q[0]), k = t * t * (3 - 2 * t);
+      f.push(local(u, mix(q[1], z[1], k) + grow)); b.unshift(local(u, -mix(q[2], z[2], k) - grow));
+    }
+    return `M${f.map(xy).join('L')}Q${xy(local(to - dip, 0))} ${xy(b[0])}L${b.slice(1).map(xy).join('L')}Q${xy(local(from - 2, 0))} ${xy(f[0])}Z`;
+  };
+  const torso = path('skin', slice(4, 55)) + path('top', slice(W.top[0], W.top[1], 0.5, p.front && !p.top ? 5 : 1)) + path('pants', slice(-8, W.waist, 0.6, -1));
+
+  // Head: measured up from the chin-to-crown centre and forward toward the face.
+  const H = (v, u) => local(60 + u, v + (p.front ? 0 : 1)), ring = (pts) => smooth(pts.map(([v, u]) => H(v, u)));
+  const line = (...q) => path('line', `M${xy(H(...q[0]))}Q${xy(H(...q[1]))} ${xy(H(...q[2]))}`);
+  const dot = (cls, v, u, r) => { const c = H(v, u); return `<circle class="${cls}" cx="${c[0].toFixed(1)}" cy="${c[1].toFixed(1)}" r="${r}"/>`; };
+  const woman = who === 'woman';
+  let head;
+  if (p.front) {
+    const skull = [[-9, 4], [-8.5, -5], [-3.5, -11], [3.5, -11], [8.5, -5], [9, 4], [6, 11], [-6, 11]];
+    head = (woman ? dot('hair', 0, p.top ? 3 : 13, 5) : '') + path('skin', ring(skull)) + (p.top
+      ? path('hair', ring([[-10, 4], [-9.5, -6], [-4, -11], [4, -11], [9.5, -6], [10, 4], [6, 12], [-6, 12]])) + (woman ? dot('bun', 0, 1, 4.6) : '')
+      : dot('skin', -8.3, -1, 1.8) + dot('skin', 8.3, -1, 1.8) + path('hair', ring(woman ? [[-10, 0], [-10.5, 8], [-5, 13], [5, 13], [10.5, 8], [10, 0], [7, 4], [0, 9], [-7, 4]] : [[-9.5, 3], [-10, 9], [-4, 13], [5, 13], [10, 9], [9.5, 3], [7, 6.5], [0, 6], [-7, 6.5]]))
+        + line([-5, 0], [-3.4, -1.6], [-1.8, 0]) + line([1.8, 0], [3.4, -1.6], [5, 0]) + line([-2.2, -5], [0, -6.8], [2.2, -5]));
+  } else {
+    head = (woman ? dot('hair', -9.5, 7.5, 4.6) : '') + path('skin', ring([[-7, 6], [-7.5, -3], [-2, -8], [3, -11], [7, -9], [7, -4.5], [10.5, -2.2], [7.2, 1.5], [7.5, 6], [3, 11], [-4, 11]]))
+      + path('hair', ring(woman ? [[8, 6.5], [6, 12], [-3, 12.5], [-10.5, 7], [-10, -2], [-5.5, -6], [-4, -1], [-1.5, 3.5], [3, 5.5]] : [[8.5, 6], [8, 12], [-2, 12.5], [-9.5, 8], [-9.5, 0], [-6.5, -4], [-4.5, 0], [-2.5, 5], [3, 6.5]]))
+      + dot('skin', -2.4, -1.2, 2) + line([3, 1], [4.6, -0.8], [6, 0.8]) + line([3.6, -5.4], [5, -6.8], [6.4, -5.2]);
+  }
+
+  const bar = (...q) => path('prop', flow(q, PROP));
   const props = (p.top ? '' : path('prop', 'M6 144C40 139 62 142 92 141S150 139 174 144C150 149 34 149 6 144Z'))
-    + (p.wall ? bar([p.wall - 4, 22], [p.wall - 5, 80], [p.wall - 4, 141]) : '') + (p.door ? bar([44, 8], [43, 76], [44, 141]) + bar([136, 8], [137, 76], [136, 141]) : '')
+    + (p.wall ? bar([p.wall - 6, 22], [p.wall - 7, 80], [p.wall - 6, 141]) : '') + (p.door ? bar([44, 8], [43, 76], [44, 141]) + bar([136, 8], [137, 76], [136, 141]) : '')
     + (p.chair ? bar([p.chair[0], p.chair[2] + 3], [34, p.chair[2] + 4], [p.chair[1], p.chair[2] + 3]) + bar([p.chair[0], p.chair[2] - 34], [p.chair[0] + 2, p.chair[2]], [p.chair[0], 141]) + bar([p.chair[1] - 2, p.chair[2] + 3], [p.chair[1] - 1, 126], [p.chair[1], 141]) : '');
   let kb = '';
   if (p.kb) {
     const [x, y, over] = p.kb, u = over ? -1 : 1, q = (dx, dy) => [x + dx, y + dy * u];
     kb = `<path class="grip" d="M${xy(q(-5, 9))}C${xy(q(-9, -3))} ${xy(q(9, -3))} ${xy(q(5, 9))}"/>` + path('kb', smooth([q(-6, 6), q(6, 6), q(12, 14), q(9, 25), q(-9, 25), q(-12, 14)]));
   }
-  return `<svg viewBox="0 ${crop} 180 ${150 - crop}" aria-hidden="true">${path('pebble', pebble(seed, crop))}${props}${p.front ? leg(1) + leg(0) : arm(1) + leg(1)}${torso}<ellipse class="body" cx="${hx}" cy="${hy}" rx="10" ry="8.6" transform="rotate(${-p.ang} ${hx} ${hy})"/>${p.front ? arm(1) : leg(0)}${kb}${arm(0)}</svg>`;
+  return `<svg class="${who}" viewBox="0 ${crop} 180 ${150 - crop}" aria-hidden="true">${path('pebble', pebble(seed, crop))}${props}${p.front ? leg(1) + leg(0) : arm(1) + leg(1)}${torso}${head}${p.front ? arm(1) : leg(0)}${kb}${arm(0)}</svg>`;
 }
+
+export const FIGURES = { woman: 'Woman', man: 'Man' };
+export const portrait = (who) => frame(f('', stand, { arms: [[106, 54, 1], [106, 54, 1]], kb: [106, 54] }), -8, 3, who);
 
 export function findMove(name) {
   const m = MOVES.find(([re]) => re.test(name.toLowerCase()));
   return m && { frames: m[1], cues: m[2] };
 }
-export function picture(name) {
+export function picture(name, who) {
   const m = findMove(name);
   if (!m) return '';
-  const crop = m.frames.every((p) => top(p) > 66) ? 58 : 0;
-  return `<div class="pics">${m.frames.map((p, i) => `<figure>${frame(p, crop, name.length + i * 1.7)}<figcaption>${m.frames.length > 1 && i < 2 ? `${i + 1}. ` : ''}${p.cap}</figcaption></figure>`).join('')}</div><ol class="cues">${m.cues.map((c) => `<li>${c}</li>`).join('')}</ol>`;
+  const crop = m.frames.every((p) => top(p) > 66) ? 58 : -8;
+  return `<div class="pics">${m.frames.map((p, i) => `<figure>${frame(p, crop, name.length + i * 1.7, who)}<figcaption>${m.frames.length > 1 && i < 2 ? `${i + 1}. ` : ''}${p.cap}</figcaption></figure>`).join('')}</div><ol class="cues">${m.cues.map((c) => `<li>${c}</li>`).join('')}</ol>`;
 }

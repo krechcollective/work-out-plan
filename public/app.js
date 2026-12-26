@@ -1,4 +1,4 @@
-import { picture } from './moves.js';
+import { FIGURES, picture, portrait } from './moves.js';
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const view = $('#view');
@@ -32,6 +32,7 @@ function dots(p) {
   const n = dayNo(), hit = Array.from({ length: 40 }, (_, i) => trained(p, iso(Date.parse(S.start) + i * 86400000)));
   return `<div class="card"><div class="row"><b>${esc(p.name)}</b><span class="mute">${hit.filter(Boolean).length} of 40 days</span></div><div class="dots" aria-hidden="true">${hit.map((h, i) => `<i class="${h ? 'on' : i + 1 === n ? 'now' : ''}"></i>`).join('')}</div></div>`;
 }
+const pickFigure = (now) => `<fieldset class="pick"><legend>Show exercises as a</legend>${Object.entries(FIGURES).map(([k, n]) => `<label><input type="radio" name="figure" value="${k}" required ${k === now ? 'checked' : ''}>${portrait(k)}${n}</label>`).join('')}</fieldset>`;
 let S, tab = 'today', draftPlan;
 const me = () => S.people.find((p) => p.id === S.me);
 
@@ -83,7 +84,7 @@ async function showLogin() {
     view.innerHTML = `<h1>Workout<br><b>Duel</b></h1><p>${signup ? (users ? 'Join with the invite code your partner sees in Settings.' : 'Create the first account. You will get an invite code for your partner.') : 'Log in to see today’s workout.'}</p>
     <form class="card"><label>Name<input name="name" autocomplete="username" required maxlength="30"></label>
     <label>Password<input name="password" type="password" minlength="8" required autocomplete="${signup ? 'new-password' : 'current-password'}"></label>
-    ${signup ? `<label>${users ? 'Invite code' : 'Setup code (only if your server has one)'}<input name="invite" autocomplete="off" ${users ? 'required' : ''}></label>` : ''}
+    ${signup ? pickFigure() + `<label>${users ? 'Invite code' : 'Setup code (only if your server has one)'}<input name="invite" autocomplete="off" ${users ? 'required' : ''}></label>` : ''}
     <button class="go wide">${signup ? 'Create account' : 'Log in'}</button></form>
     ${users === 1 || (users === 0 && !signup) ? `<button id="flip" class="wide">${signup ? 'I already have an account' : 'Join with an invite code'}</button>` : ''}`;
     $('form').onsubmit = guard(async (e) => { e.preventDefault(); await api(signup ? 'signup' : 'login', Object.fromEntries(new FormData(e.target))); tab = 'today'; await load(); });
@@ -118,7 +119,7 @@ function showToday() {
   <div class="tiles"><div class="card"><small class="mute">This week</small><b>${m.thisWeek} of ${m.settings.goal}</b></div><div class="card"><small class="mute">Streak</small><b>${m.streak} ${m.streak === 1 ? 'week' : 'weeks'}</b></div></div>
   <div class="card clay">${n > 0 && phase ? `<h3>${phase[1]}</h3><p>${phase[2]}</p>${n === 1 || n === 40 ? '<p>Check-in day: record your numbers in Records.</p>' : ''}` : n > 40 ? '<h3>40 days complete</h3><p>Compare your check-ins in Records. Set a new start date in Settings to go again.</p>' : S.start ? `<h3>The challenge starts ${nice(S.start)}</h3>` : '<h3>Your 40-day challenge</h3><p>This sets day 1 for both of you.</p><button class="wide go" id="day1">Make today day 1</button>'}</div>
   <h1>${m.doneToday ? 'Done for today' : day ? esc(day.name) : 'Rest day'}</h1>
-  ${day ? `<div class="card">${m.doneToday ? `<p>${m.settings.mode === 'weekday' ? 'On today’s schedule' : 'Up next'}: <b>${esc(day.name)}</b></p>` : ''}${day.exercises.map((e) => `<details class="ex"><summary><span>${esc(e.name)}</span><span class="mute">${esc(goalText(e, e[m.settings.level]))}</span></summary>${picture(e.name)}</details>`).join('')}
+  ${day ? `<div class="card">${m.doneToday ? `<p>${m.settings.mode === 'weekday' ? 'On today’s schedule' : 'Up next'}: <b>${esc(day.name)}</b></p>` : ''}${day.exercises.map((e) => `<details class="ex"><summary><span>${esc(e.name)}</span><span class="mute">${esc(goalText(e, e[m.settings.level]))}</span></summary>${picture(e.name, me().settings.figure)}</details>`).join('')}
   <p></p><button class="wide ${m.doneToday ? '' : 'go'}" id="start">${m.doneToday ? 'Do it anyway' : 'Start workout'}</button></div>` : ''}
   <h2>Pick a different workout</h2><div class="row"><select id="swap" aria-label="Workout">${S.plan.days.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('')}</select><button id="go">Start</button></div>
   <h2>This week</h2><div class="card">${S.people.map((p) => `<div class="row"><b>${esc(p.name)}</b><span>${p.thisWeek} of ${p.settings.goal}${p.doneToday ? ' · trained today' : ''}</span></div>`).join('')}
@@ -132,7 +133,7 @@ function showWorkout() {
   const w = getW();
   view.innerHTML = `<h1>${esc(w.name)}</h1>${w.tip ? `<p>${esc(w.tip)}</p>` : ''}<p class="mute">Tap Log after each set to save it and start your rest.</p>
   ${w.exercises.some((e) => e.type !== 'easy') ? '<details class="card"><summary><b>Warm-up, 4–5 minutes</b></summary><p>March in place, arm circles, hip hinges, easy bodyweight squats and gentle reverse lunges.</p></details>' : ''}
-  ${w.exercises.map((e, i) => `<section class="card"><h3>${esc(e.name)}</h3><small class="mute">${esc(goalText(e))}${e.last && e.type !== 'easy' ? ` · Last time ${esc(e.last)}` : ''}</small>${e.note ? `<p>${esc(e.note)}</p>` : ''}${picture(e.name)}
+  ${w.exercises.map((e, i) => `<section class="card"><h3>${esc(e.name)}</h3><small class="mute">${esc(goalText(e))}${e.last && e.type !== 'easy' ? ` · Last time ${esc(e.last)}` : ''}</small>${e.note ? `<p>${esc(e.note)}</p>` : ''}${picture(e.name, me().settings.figure)}
   ${e.log.map((s, j) => `<div class="set ${e.type === 'weight' ? '' : 'two'} ${s.done ? 'done' : ''}" data-i="${i}" data-j="${j}"><span>${j + 1}</span>
     ${e.type === 'weight' ? `<input data-f="weight" type="number" inputmode="decimal" min="0" step="any" placeholder="lb" aria-label="${esc(e.name)} set ${j + 1} weight in pounds" value="${s.weight}">` : ''}
     ${e.type === 'easy' ? '<span></span>' : `<input data-f="amount" type="number" inputmode="numeric" min="1" step="1" placeholder="${e.type === 'time' ? 'sec' : 'reps'}" aria-label="${esc(e.name)} set ${j + 1} ${e.type === 'time' ? 'seconds' : 'reps'}" value="${s.amount}">`}
@@ -227,14 +228,14 @@ function showPlan() {
 function showSettings() {
   const s = me().settings;
   view.innerHTML = `<h1>Settings</h1><p class="mute">Logged in as ${esc(me().name)}. These settings are yours alone.</p>
-  <form class="card"><label>My level<select name="level">${Object.entries(LEVELS).map(([k, n]) => `<option value="${k}" ${k === s.level ? 'selected' : ''}>${n}</option>`).join('')}</select></label><label>Choose my workout by<select name="mode"><option value="rotation">Next in rotation</option><option value="weekday" ${s.mode === 'weekday' ? 'selected' : ''}>Day of the week</option></select></label>
+  <form class="card">${pickFigure(s.figure)}<label>My level<select name="level">${Object.entries(LEVELS).map(([k, n]) => `<option value="${k}" ${k === s.level ? 'selected' : ''}>${n}</option>`).join('')}</select></label><label>Choose my workout by<select name="mode"><option value="rotation">Next in rotation</option><option value="weekday" ${s.mode === 'weekday' ? 'selected' : ''}>Day of the week</option></select></label>
   <div id="week">${DAYS.map((d, i) => `<label>${d}<select name="d${i}"><option value="">Rest</option>${S.plan.days.map((x) => `<option value="${esc(x.id)}" ${s.week[i] === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`).join('')}</div>
   <label>Workouts per week goal<input name="goal" type="number" min="1" max="7" required value="${s.goal}"></label><button class="go wide">Save settings</button></form>
   ${S.invite ? `<div class="card"><b>Invite your partner</b><p>They open this same address and enter code <b>${S.invite}</b>.</p></div>` : ''}<div class="card"><label>Challenge day 1 (shared by you both)<input id="start" type="date" value="${S.start ?? ''}"></label><button id="setstart" class="wide">Save start date</button></div>
   <details class="card"><summary><b>Effort, food and safety</b></summary><p><b>Effort:</b> advanced, finish most sets with 1–2 good reps left. Beginner, keep 2–3 left. Rest longer whenever you need to.</p><p><b>Food:</b> about 1.6–2.2 g of protein per kg of body weight a day unless a clinician has advised otherwise, eating around maintenance or slightly above, with 7–9 hours of sleep.</p><p><b>Safety:</b> stop or change an exercise that causes joint pain, dizziness or unusual symptoms. Skip kettlebell presses and curls you cannot control. If you are pregnant, recently postpartum, injured or managing a condition, get individual guidance first.</p></details><button class="wide" id="out">Log out</button>`;
   const f = $('form'), sync = () => ($('#week').hidden = f.mode.value !== 'weekday');
   f.mode.onchange = sync; sync();
-  f.onsubmit = guard(async (e) => { e.preventDefault(); await api('settings', { mode: f.mode.value, level: f.level.value, goal: +f.goal.value, week: DAYS.map((_, i) => f['d' + i].value || null) }); await load(); toast('Settings saved.'); });
+  f.onsubmit = guard(async (e) => { e.preventDefault(); await api('settings', { mode: f.mode.value, level: f.level.value, figure: f.figure.value, goal: +f.goal.value, week: DAYS.map((_, i) => f['d' + i].value || null) }); await load(); toast('Settings saved.'); });
   $('#setstart').onclick = guard(async () => { await api('challenge', { start: $('#start').value }); await load(); toast('Start date saved.'); });
   $('#out').onclick = guard(async () => { await api('logout', {}); S = null; await showLogin(); });
 }

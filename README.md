@@ -30,5 +30,5 @@ Back up the database file: it holds every account and workout.
 - **Streak:** Monday-to-Sunday weeks in a row that hit your weekly goal.
 - **Levels:** the first account starts as advanced and the second as beginner. Each can change it in Settings.
 - **Check-ins:** fitness tests are shared; body measurements are only sent to their owner.
-- **Pictures:** drawn by `public/moves.js`, matched on the exercise name.
+- **Pictures:** drawn by `public/moves.js`, matched on the exercise name. Each person chooses a woman or a man at sign-up or in Settings.
 - **Plan:** `plan.json` only seeds a new database. After that, edit it in the Plan tab.
