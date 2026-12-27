@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import plan from '../plan.js';
 import { openStore } from '../store.js';
 import { findMove, picture } from '../moves.js';
-import { weekly, pickDay, records, checkPlan, paceAt } from '../logic.js';
+import { weekly, pickDay, records, checkPlan, paceAt, circuit } from '../logic.js';
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v) }; };
 const started = (box = memory()) => { const s = openStore(box); s.begin({ figure: 'woman', level: 'beginner' }); return s; };
@@ -118,4 +118,18 @@ test('the pacer counts reps, switches sides and finishes', () => {
   const p = { reps: 2, sides: 2, secs: 4 }, at = (s) => { const x = paceAt(s * 1000, p); return [x.phase, x.side, x.rep]; };
   assert.deepEqual([0, 5, 7, 9, 13, 18, 25.9, 26].map(at), [['ready', 1, 0], ['go', 1, 1], ['back', 1, 1], ['go', 1, 2], ['switch', 1, 2], ['go', 2, 1], ['back', 2, 2], ['done', 2, 2]]);
   assert.equal(paceAt(13000, { ...p, sides: 1 }).phase, 'done');
+});
+
+test('a circuit does one set of each exercise before going round again', () => {
+  const ex = (n) => ({ log: Array(n).fill({}) });
+  assert.deepEqual(circuit([ex(3), ex(1), ex(2)]).map(({ i, j }) => `${i}${j}`), ['00', '10', '20', '01', '21', '02']);
+  assert.deepEqual(circuit([]), []);
+});
+test('saves from before circuits get standard rests', () => {
+  const box = memory(); started(box);
+  const old = JSON.parse(box.getItem('workout-tracker'));
+  delete old.settings.rest; delete old.settings.lap;
+  box.setItem('workout-tracker', JSON.stringify(old));
+  const { rest, lap } = openStore(box).state('2026-12-27').settings;
+  assert.deepEqual([rest, lap], [15, 45]);
 });

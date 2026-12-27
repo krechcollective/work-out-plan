@@ -86,6 +86,12 @@ export function weekly(dates, today, goal) {
   return { thisWeek, streak };
 }
 
+// Circuit order: set 1 of every exercise, then set 2 of every exercise that has one, and so on.
+export function circuit(exercises) {
+  const rounds = Math.max(0, ...exercises.map((e) => e.log.length));
+  return Array.from({ length: rounds }, (_, j) => exercises.flatMap((e, i) => (j < e.log.length ? [{ i, j }] : []))).flat();
+}
+
 // Where a paced set is, `ms` after it started. Half of each rep goes to the position, half back.
 // `each side` sets run twice, with a pause to switch.
 export function paceAt(ms, { reps, sides, secs }, lead = 5000) {
@@ -100,7 +106,7 @@ export function paceAt(ms, { reps, sides, secs }, lead = 5000) {
   }
   if (t >= set) return { phase: 'done', side, rep: reps };
   const n = Math.floor(t / (secs * 1000));
-  return { phase: t - n * secs * 1000 < secs * 500 ? 'go' : 'back', side, rep: n + 1 };
+  return { phase: t - n * secs * 1000 < secs * 500 ? 'go' : 'back', side, rep: n + 1, left: Math.ceil((set - t) / 1000) };
 }
 
 // rotation: the workout after the last one finished. weekday: a fixed Mon-Sun map; null is rest.

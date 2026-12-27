@@ -1,6 +1,6 @@
-import { PACES, openStore } from './store.js';
-import { paceAt } from './logic.js';
-import { FIGURES, findMove, picture, portrait } from './moves.js';
+import { LAPS, PACES, RESTS, openStore } from './store.js';
+import { circuit, paceAt } from './logic.js';
+import { FIGURES, findMove, picture, portrait, pose } from './moves.js';
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const view = $('#view');
@@ -56,47 +56,178 @@ function beep(hz = 880, secs = 0.5, buzz = [200, 100, 200]) {
   const o = audio.createOscillator(), g = audio.createGain();
   o.frequency.value = hz; g.gain.value = 0.2; o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + secs);
 }
-// Shows the timer bar, calls `tick` four times a second or more, and keeps the screen on.
-function run(tick, { every = 250, stop } = {}) {
-  audio ??= new AudioContext(); audio.resume();
-  clearInterval(T?.id);
-  const mine = T = { tick, stop, id: setInterval(tick, every) };
-  $('#tadd').hidden = !!stop; $('#tstop').textContent = stop ? 'Stop' : 'Skip'; $('#timer').hidden = false;
-  if (!awake) navigator.wakeLock?.request('screen').then((l) => { if (T) { awake = l; l.onrelease = () => { if (awake === l) awake = null; }; } else l.release(); }, () => {});
-  tick();
-  return mine;
+const wakeAudio = () => { audio ??= new AudioContext(); audio.resume(); };
+// Keeps the screen on while a timer or the player is running.
+function stayAwake() {
+  if (awake) return;
+  navigator.wakeLock?.request('screen').then((l) => { if (T || P) { awake = l; l.onrelease = () => { if (awake === l) awake = null; }; } else l.release(); }, () => {});
 }
-function stopTimer() { clearInterval(T?.id); T = null; $('#timer').hidden = true; awake?.release(); awake = null; }
+function letSleep() { if (!T && !P) { awake?.release(); awake = null; } }
+function stopTimer() { clearInterval(T?.id); T = null; $('#timer').hidden = true; letSleep(); }
 function startTimer(label, secs, done) {
   if (!secs) return stopTimer();
   let end = Date.now() + secs * 1000;
   $('#tlabel').textContent = label;
-  $('#tadd').onclick = () => { end += 15000; T.tick(); };
-  run(() => {
+  $('#tadd').onclick = () => { end += 15000; tick(); };
+  const tick = () => {
     const left = Math.ceil((end - Date.now()) / 1000);
     $('#tleft').textContent = clock(Math.max(left, 0));
     if (left <= 0) { stopTimer(); beep(); done?.(); }
-  });
+  };
+  wakeAudio(); clearInterval(T?.id);
+  T = { id: setInterval(tick, 250) };
+  $('#timer').hidden = false; stayAwake(); tick();
 }
-// Counts a set out loud: a high beep to move, a low one to return.
-function startPace(name, plan, done, stopped) {
-  const t0 = Date.now(), move = findMove(name)?.frames[1]?.cap ?? 'Move';
-  let last = '', reps = 0;
-  run(() => {
-    const p = paceAt(Date.now() - t0, plan), side = plan.sides === 2 ? `, side ${p.side}` : '';
-    if (p.phase === 'done') { stopTimer(); beep(); return done(); }
-    const now = p.phase + p.rep + p.side;
-    if (now !== last) {
-      if (p.phase === 'go') beep(880, 0.12, 60); else if (p.phase === 'back') beep(520, 0.12, 30); else if (p.phase === 'switch') beep();
-      last = now;
-    }
-    reps = p.phase === 'go' ? p.rep - 1 : p.phase === 'back' ? p.rep - 1 : p.rep;
-    if (p.phase === 'switch') reps = 0;
-    $('#tlabel').textContent = p.phase === 'ready' ? `Get ready: ${name}` : p.phase === 'switch' ? 'Switch sides' : `${p.phase === 'go' ? move : 'Return'} (rep ${p.rep} of ${plan.reps}${side})`;
-    $('#tleft').textContent = p.left ?? p.rep;
-  }, { every: 100, stop: () => stopped(reps) });
+$('#tstop').onclick = stopTimer;
+
+/* The full-screen player: one set of each exercise, then round again. */
+const PI = {
+  close: '<path d="M6 6l12 12M18 6L6 18"/>', back: '<path d="M18 6l-9 6 9 6zM6 6v12"/>', skip: '<path d="M6 6l9 6-9 6zM18 6v12"/>',
+  pause: '<path d="M9 6v12M15 6v12"/>', play: '<path d="M8 5l11 7-11 7z"/>',
+};
+const pbtn = (id, k, label) => `<button id="${id}" class="round" aria-label="${label}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${PI[k]}</svg></button>`;
+const unitOf = (e) => (e.type === 'time' ? 'sec' : 'reps');
+const goalOf = (e, s) => +s.amount || s.goal || parseInt(e.target, 10) || 1;
+// What to count for a set: reps at the chosen pace, or one long hold. Null means there is nothing to count.
+function workPlan(e, s) {
+  const sides = /each side/i.test(e.target) || /side plank/i.test(e.name) ? 2 : 1, reps = { sides, secs: S.settings.pace };
+  if (e.type === 'time') return { hold: true, reps: 1, secs: goalOf(e, s), sides };
+  if (e.type !== 'easy') return { ...reps, reps: goalOf(e, s) };
+  const secs = easySecs(e.target), n = parseInt(e.target, 10);
+  return secs ? { hold: true, reps: 1, secs, sides } : n > 0 ? { ...reps, reps: n } : null;
 }
-$('#tstop').onclick = () => { const stop = T?.stop; stopTimer(); stop?.(); };
+function setLine(e, s) {
+  if (e.type === 'easy') return e.target;
+  return `${goalOf(e, s)} ${unitOf(e)}${workPlan(e, s).sides === 2 ? ' each side' : ''}${e.type === 'weight' ? `, ${+s.weight || 0} lb` : ''}`;
+}
+let P;
+const setAt = (n) => { const { i, j } = P.order[n], e = P.w.exercises[i]; return { i, j, e, s: e.log[j] }; };
+const passed = () => (P.paused || Date.now()) - P.t0;
+
+function openPlayer() {
+  const w = getW(), order = circuit(w.exercises);
+  let at = w.now ? Math.max(0, order.findIndex((o) => o.i === w.now.i && o.j === w.now.j)) : 0;
+  while (at < order.length && w.exercises[order[at].i].log[order[at].j].done) at++;
+  stopTimer(); wakeAudio(); stayAwake();
+  P = { w, order, at };
+  $('#player').hidden = false; view.inert = $('#nav').inert = true;
+  setPhase(at < order.length ? 'ready' : 'end');
+  P.id = setInterval(playTick, 100);
+}
+function closePlayer() {
+  clearInterval(P?.id); P = null;
+  $('#player').hidden = true; view.inert = $('#nav').inert = false;
+  letSleep();
+}
+function setPhase(phase) {
+  Object.assign(P, { phase, t0: Date.now(), paused: 0, mark: '' });
+  if (P.at < P.order.length) P.w.now = P.order[P.at];
+  putW(P.w); drawPlayer();
+}
+function toStep(n) {
+  P.lap = n > 0 && n < P.order.length && P.order[n].j !== P.order[n - 1].j;
+  P.secs = P.lap ? S.settings.lap : S.settings.rest;
+  P.at = n;
+  setPhase(n < P.order.length ? 'rest' : 'end');
+}
+function logSet(amount) {
+  const { e, s, i, j } = setAt(P.at);
+  if (e.type !== 'easy') s.amount = amount;
+  if (e.type === 'weight') s.weight = Math.max(0, +s.weight || 0);
+  s.done = true; P.did = { i, j }; beep();
+  toStep(P.at + 1);
+}
+function pausePlayer(on) {
+  if (!P || !['rest', 'work'].includes(P.phase) || !!P.paused === on) return;
+  if (on) P.paused = Date.now(); else { P.t0 += Date.now() - P.paused; P.paused = 0; }
+  drawPlayer();
+}
+// A walk keeps counting with the phone locked. Anything shorter waits for you.
+const longHold = () => P.phase === 'work' && workPlan(setAt(P.at).e, setAt(P.at).s)?.secs >= 300;
+
+function stepper(key, value, unit, name) {
+  return `<div class="step"><button data-by="-1" data-k="${key}" aria-label="Less, ${esc(name)}">−</button><span><b>${value}</b> ${unit}</span><button data-by="1" data-k="${key}" aria-label="More, ${esc(name)}">+</button></div>`;
+}
+function didLine() {
+  const e = P.did && P.w.exercises[P.did.i];
+  if (!e || e.type === 'easy') return '';
+  return `<div class="did"><span>${esc(e.name)} logged. Change it?</span>${stepper('did', e.log[P.did.j].amount, unitOf(e), `${e.name} logged`)}</div>`;
+}
+function drawPlayer() {
+  const { w, order, at, phase } = P, box = $('#player'), who = S.settings.figure;
+  box.className = phase === 'work' ? 'play' : '';
+  if (phase === 'end') {
+    const n = w.exercises.flatMap((e) => e.log).filter((s) => s.done).length;
+    box.innerHTML = `<header>${pbtn('pclose', 'close', 'Close full screen')}</header><div class="pend"><strong>${n}</strong><span>${n === 1 ? 'set' : 'sets'} logged</span><h1 tabindex="-1">${esc(w.name)}</h1></div>${didLine()}<button class="go wide" id="pfin">Finish workout</button><button class="wide" id="plist">See all sets</button>`;
+    $('#plist').onclick = $('#pclose').onclick; $('#pfin').onclick = finish;
+  } else {
+    const { j, e, s } = setAt(at), round = order.filter((o) => o.j === j), rounds = order.at(-1).j + 1, next = order[at + 1] && setAt(at + 1), plan = workPlan(e, s);
+    const tag = phase === 'ready' ? (at ? 'Pick up where you left off' : 'First up') : P.lap ? `Round ${j} done. Next up` : 'Next up';
+    box.innerHTML = `<header>${pbtn('pclose', 'close', 'Close full screen')}<div><b>Round ${j + 1} of ${rounds}</b><small>Exercise ${round.indexOf(order[at]) + 1} of ${round.length}</small></div></header>
+    <div class="segs" aria-hidden="true">${order.map((o, n) => `<i class="${n < at ? 'on' : n === at ? 'now' : ''}"></i>`).join('')}</div>
+    <p class="tag" id="pcap">${P.paused ? 'Paused' : phase === 'work' ? (plan?.hold ? 'Hold' : 'Go') : tag}</p>
+    <div class="stage">${pose(e.name, who, 0)}${pose(e.name, who, 1)}</div>
+    <h1 tabindex="-1">${esc(e.name)}</h1>
+    ${phase === 'ready' ? `<p class="lead">${at || e.type === 'easy' ? esc(setLine(e, s)) : 'Warm up for 4–5 minutes, then tap Start.'}</p>` : `<div class="count"><strong id="pnum"></strong><span id="pof"></span></div>`}
+    ${phase === 'work'
+    ? `<div class="next">${next ? `${pose(next.e.name, who, 1)}<div><small>${next.j !== j ? `Next, round ${next.j + 1}` : 'Next'}</small><b>${esc(next.e.name)}</b><small>${esc(setLine(next.e, next.s))}</small></div>` : '<div><small>Next</small><b>Nothing, this is the last one</b></div>'}</div>`
+    : `${e.note ? `<p class="lead">${esc(e.note)}</p>` : ''}${e.type === 'easy' ? '' : `<div class="steps">${stepper('amount', goalOf(e, s), unitOf(e) + (plan.sides === 2 ? ' a side' : ''), e.name)}${e.type === 'weight' ? stepper('weight', +s.weight || 0, 'lb', `${e.name} weight`) : ''}</div>`}${phase === 'rest' ? didLine() : ''}`}
+    <button class="go wide" id="pmain">${phase === 'work' ? 'Done' : phase === 'rest' ? 'Start now' : 'Start'}</button>
+    <footer>${pbtn('pback', 'back', 'Previous exercise')}${phase === 'ready' ? '' : pbtn('ppause', P.paused ? 'play' : 'pause', P.paused ? 'Resume' : 'Pause')}${pbtn('pskip', 'skip', 'Skip this exercise')}</footer>`;
+    showPose(phase === 'work' && plan?.hold ? 1 : phase === 'work' ? 0 : 1);
+    $('#pback').disabled = !at;
+    $('#pback').onclick = () => { P.did = null; toStep(P.at - 1); };
+    $('#pskip').onclick = () => { P.did = null; toStep(P.at + 1); };
+    if ($('#ppause')) $('#ppause').onclick = () => { wakeAudio(); pausePlayer(!P.paused); };
+    $('#pmain').onclick = () => {
+      wakeAudio();
+      if (P.phase !== 'work') { beep(880, 0.3); return setPhase('work'); }
+      // A hold stopped early logs the seconds held. Reps log as planned and can be changed on the next screen.
+      const p = plan?.hold && paceAt(passed() + 5000, plan), held = p && p.left && p.phase !== 'switch' ? plan.secs - p.left : plan?.secs;
+      logSet(plan?.hold ? Math.max(1, held) : goalOf(e, s));
+    };
+  }
+  $('#pclose').onclick = () => { closePlayer(); render(); };
+  if (phase === 'end') $('#plist').onclick = $('#pclose').onclick;
+  box.querySelectorAll('[data-by]').forEach((b) => (b.onclick = () => {
+    const { k, by } = b.dataset, at2 = k === 'did' ? P.did : order[at], e = w.exercises[at2.i], s = e.log[at2.j];
+    if (k === 'weight') s.weight = Math.max(0, (+s.weight || 0) + by * 5);
+    else s.amount = Math.max(1, goalOf(e, s) + by * (e.type === 'time' ? 5 : 1));
+    putW(w); drawPlayer(); $(`#player [data-k=${k}][data-by="${by}"]`).focus();
+  }));
+  playTick(true);
+}
+function showPose(n) { const all = document.querySelectorAll('#player .stage svg'); all.forEach((x, k) => x.classList.toggle('off', all.length > 1 && k !== n)); }
+function playTick(force) {
+  if (!P || (P.paused && force !== true) || !['rest', 'work'].includes(P.phase)) return;
+  const num = $('#pnum'), of = $('#pof');
+  if (P.phase === 'rest') {
+    const left = Math.ceil(P.secs - passed() / 1000);
+    if (left <= 0) { beep(880, 0.3); return setPhase('work'); }
+    num.textContent = left; of.textContent = 'seconds rest';
+    if (left <= 3 && P.mark !== left && !P.paused) beep(520, 0.12, 30);
+    P.mark = left;
+    return;
+  }
+  const { e, s } = setAt(P.at), plan = workPlan(e, s);
+  if (!plan) { num.textContent = ''; of.textContent = e.target; return; }
+  const p = paceAt(passed() + 5000, plan), side = plan.sides === 2 ? `, side ${p.side} of 2` : '';
+  if (p.phase === 'done') return logSet(plan.hold ? plan.secs : plan.reps);
+  const turn = p.phase === 'switch', caps = findMove(e.name)?.frames;
+  num.textContent = plan.hold && !turn ? (p.left > 99 ? clock(p.left) : p.left) : turn ? p.left : p.rep;
+  of.textContent = turn ? 'seconds' : plan.hold ? `seconds left${side}` : `of ${plan.reps} reps${side}`;
+  if (P.paused) return;
+  // Timed moves such as mountain climbers swap pictures each second; still holds do not.
+  const moving = plan.hold && caps?.length > 1;
+  if (moving && !turn) showPose(p.left % 2);
+  const mark = turn ? 'switch' : plan.hold ? `hold${p.side}` : `${p.phase}${p.rep}${p.side}`;
+  if (mark === P.mark) return;
+  P.mark = mark;
+  $('#pcap').textContent = turn ? 'Switch sides' : moving ? 'Keep moving' : plan.hold ? caps?.[0]?.cap ?? 'Hold' : p.phase === 'go' ? caps?.[1]?.cap ?? 'Go' : 'Return';
+  if (turn) return beep();
+  if (!plan.hold) showPose(p.phase === 'go' ? 1 : 0);
+  beep(p.phase === 'back' ? 520 : 880, 0.12, p.phase === 'back' ? 30 : 60);
+}
 
 const installed = () => navigator.standalone || matchMedia('(display-mode: standalone)').matches;
 async function restore(file) { if (file) { store.restore(await file.text()); tab = 'today'; load(); toast('Backup restored.'); } }
@@ -126,8 +257,8 @@ const lastSets = (ex) => { for (const h of S.history) { const s = h.sets.filter(
 function begin(id) {
   const day = S.plan.days.find((d) => d.id === id);
   putW({ clientId: `${Date.now()}-${Math.random().toString(36).slice(2)}`, dayId: id, name: day.name, date: today(), started: Date.now(),
-    tip: day[S.settings.level], exercises: day.exercises.map((e) => { const last = lastSets(e), l = e[S.settings.level]; return { name: e.name, type: e.type, rest: e.rest, ...l, last: last.map(setText).join(', '), log: Array.from({ length: l.sets }, (_, i) => ({ weight: (last[i] ?? last.at(-1))?.weight ?? 30, amount: e.type === 'easy' ? 1 : '', done: false })) }; }) });
-  scrollTo(0, 0); render();
+    tip: day[S.settings.level], exercises: day.exercises.map((e) => { const last = lastSets(e), l = e[S.settings.level]; return { name: e.name, type: e.type, rest: e.rest, ...l, last: last.map(setText).join(', '), log: Array.from({ length: l.sets }, (_, i) => ({ weight: (last[i] ?? last.at(-1))?.weight ?? 30, amount: e.type === 'easy' ? 1 : '', goal: last[i]?.amount, done: false })) }; }) });
+  scrollTo(0, 0); render(); openPlayer();
 }
 
 function showToday() {
@@ -141,7 +272,7 @@ function showToday() {
   <h1>${m.doneToday ? 'Done for today' : day ? esc(day.name) : 'Rest day'}</h1>
   ${day ? `<div class="card">${m.doneToday ? `<p>${m.settings.mode === 'weekday' ? 'On today’s schedule' : 'Up next'}: <b>${esc(day.name)}</b></p>` : ''}${day.exercises.map((e) => `<details class="ex"><summary><span>${esc(e.name)}</span><span class="mute">${esc(goalText(e, e[m.settings.level]))}</span></summary>${picture(e.name, S.settings.figure)}</details>`).join('')}
   <p></p><button class="wide ${m.doneToday ? '' : 'go'}" id="start">${m.doneToday ? 'Do it anyway' : 'Start workout'}</button>
-  ${turns && count > 1 ? `<p></p><button class="wide" id="skip">Skip this one</button><p class="mute turn">Workout ${at + 1} of ${count} in your rotation. Then: ${esc(then.name)}</p>` : ''}</div>` : ''}
+  ${day.exercises.some((e) => e.type !== 'easy') ? `<p class="mute turn">${Math.max(...day.exercises.map((e) => e[m.settings.level].sets))} rounds: one set of each, then go again.</p>` : ''}${turns && count > 1 ? `<p></p><button class="wide" id="skip">Skip this one</button><p class="mute turn">Workout ${at + 1} of ${count} in your rotation. Then: ${esc(then.name)}</p>` : ''}</div>` : ''}
   <h2>Pick a different workout</h2><div class="row"><select id="swap" aria-label="Workout">${S.plan.days.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('')}</select><button id="go">Start</button></div>`;
   if ($('#day1')) $('#day1').onclick = guard(async () => { store.saveStart(today()); load(); });
   if (day) $('#start').onclick = () => begin(day.id);
@@ -151,7 +282,7 @@ function showToday() {
 
 function showWorkout() {
   const w = getW();
-  view.innerHTML = `<h1>${esc(w.name)}</h1>${w.tip ? `<p>${esc(w.tip)}</p>` : ''}<p class="mute">Tap Log after each set to save it and start your rest.</p>
+  view.innerHTML = `<h1>${esc(w.name)}</h1>${w.tip ? `<p>${esc(w.tip)}</p>` : ''}<button class="go wide" id="full">${w.now ? 'Continue' : 'Start'} full screen</button><p class="mute lead">Or log sets yourself below, in any order.</p>
   ${w.exercises.some((e) => e.type !== 'easy') ? '<details class="card"><summary><b>Warm-up, 4–5 minutes</b></summary><p>March in place, arm circles, hip hinges, easy bodyweight squats and gentle reverse lunges.</p></details>' : ''}
   ${w.exercises.map((e, i) => `<section class="card"><h3>${esc(e.name)}</h3><small class="mute">${esc(goalText(e))}${e.last && e.type !== 'easy' ? ` · Last time ${esc(e.last)}` : ''}</small>${e.note ? `<p>${esc(e.note)}</p>` : ''}${picture(e.name, S.settings.figure)}
   ${e.log.map((s, j) => `<div class="set ${e.type === 'weight' ? '' : 'two'} ${s.done ? 'done' : ''}" data-i="${i}" data-j="${j}"><span>${j + 1}</span>
@@ -159,7 +290,7 @@ function showWorkout() {
     ${e.type === 'easy' ? '<span></span>' : `<input data-f="amount" type="number" inputmode="numeric" min="1" step="1" placeholder="${e.type === 'time' ? 'sec' : 'reps'}" aria-label="${esc(e.name)} set ${j + 1} ${e.type === 'time' ? 'seconds' : 'reps'}" value="${s.amount}">`}
     ${e.type === 'time' || (e.type === 'easy' && easySecs(e.target)) ? '<button data-act="time">Time</button>' : e.type !== 'weight' ? '<span></span>' : ''}
     <button data-act="done" class="${s.done ? 'go' : ''}" aria-pressed="${s.done}">${s.done ? 'Done' : 'Log'}</button></div>`).join('')}
-  <p></p><div class="row"><button data-add="${i}">Add a set</button>${['weight', 'reps'].includes(e.type) ? `<button data-pace="${i}">Pace my reps</button>` : ''}</div></section>`).join('')}
+  <p></p><button data-add="${i}">Add a set</button></section>`).join('')}
   <button class="go wide" id="finish">Finish workout</button><p></p><button class="wide bad" id="quit">Discard workout</button>`;
   view.querySelectorAll('.set').forEach((row) => {
     const { i, j } = row.dataset, e = w.exercises[i], s = e.log[j], here = () => tab === 'today' && getW()?.clientId === w.clientId;
@@ -174,34 +305,24 @@ function showWorkout() {
       if (!(secs > 0)) return toast('Enter seconds first.');
       startTimer(e.name, secs, () => { if (e.type === 'time') s.amount = secs; if (here()) complete(); });
     };
-    row.pace = () => {
-      const reps = parseInt(s.amount || e.target, 10);
-      if (!(reps > 0)) return toast('Enter reps first.');
-      const fill = (n) => { s.amount = n || ''; putW(w); };
-      startPace(e.name, { reps, sides: /each side/.test(e.target) ? 2 : 1, secs: S.settings.pace }, () => { fill(reps); if (here()) complete(); }, (n) => { fill(n); if (here()) showWorkout(); });
-    };
   });
   view.querySelectorAll('[data-add]').forEach((b) => (b.onclick = () => { const l = w.exercises[b.dataset.add].log; l.push({ weight: l.at(-1)?.weight ?? 30, amount: w.exercises[b.dataset.add].type === 'easy' ? 1 : '', done: false }); putW(w); showWorkout(); }));
-  view.querySelectorAll('[data-pace]').forEach((b) => (b.onclick = () => {
-    const next = w.exercises[b.dataset.pace].log.findIndex((s) => !s.done);
-    if (next < 0) return toast('All sets are logged. Add a set to do more.');
-    $(`.set[data-i="${b.dataset.pace}"][data-j="${next}"]`).pace();
-  }));
   $('#quit').onclick = () => { if (confirm('Discard this workout?')) { putW(null); stopTimer(); render(); } };
-  $('#finish').onclick = guard(async () => {
-    const sets = w.exercises.flatMap((e) => e.log.filter((s) => s.done).map((s) => ({ exercise: e.name, type: e.type === 'weight' && !+s.weight ? 'reps' : e.type, weight: e.type === 'weight' ? +s.weight : 0, amount: +s.amount })));
-    if (!sets.length) return toast('Log at least one set first.');
-    const left = w.exercises.reduce((n, e) => n + e.log.filter((s) => !s.done).length, 0);
-    if (left && !confirm(`${left} sets are not logged. Finish anyway?`)) return;
-    $('#finish').disabled = true;
-    try {
-      store.addSession({ id: w.clientId, dayId: w.dayId, name: w.name, date: w.date, minutes: Math.round((Date.now() - w.started) / 60000), sets });
-      putW(null); stopTimer(); load(); scrollTo(0, 0);
-      const { prs } = S.history.find((h) => h.id === w.clientId);
-      toast(prs.length ? `New record: ${prs.join(', ')}` : 'Workout saved.');
-    } finally { if ($('#finish')) $('#finish').disabled = false; }
-  });
+  $('#finish').onclick = finish;
+  $('#full').onclick = openPlayer;
 }
+const finish = guard(async () => {
+  const w = getW();
+  if (!w) return;
+  const sets = w.exercises.flatMap((e) => e.log.filter((s) => s.done).map((s) => ({ exercise: e.name, type: e.type === 'weight' && !+s.weight ? 'reps' : e.type, weight: e.type === 'weight' ? +s.weight : 0, amount: +s.amount })));
+  if (!sets.length) return toast('Log at least one set first.');
+  const left = w.exercises.reduce((n, e) => n + e.log.filter((s) => !s.done).length, 0);
+  if (left && !confirm(`${left} ${left === 1 ? 'set is' : 'sets are'} not logged. Finish anyway?`)) return;
+  store.addSession({ id: w.clientId, dayId: w.dayId, name: w.name, date: w.date, minutes: Math.round((Date.now() - w.started) / 60000), sets });
+  putW(null); stopTimer(); closePlayer(); load(); scrollTo(0, 0);
+  const { prs } = S.history.find((h) => h.id === w.clientId);
+  toast(prs.length ? `New record: ${prs.join(', ')}` : 'Workout saved.');
+});
 
 function showRecords() {
   const all = Object.values(S.records).sort((a, b) => a.exercise.localeCompare(b.exercise));
@@ -233,7 +354,7 @@ function showPlan() {
     <label>Workout name<input data-dn value="${esc(d.name)}"></label>
     ${d.exercises.map((e, j) => `<fieldset class="card" data-e="${j}"><label>Exercise<input data-k="name" value="${esc(e.name)}"></label>
       <div class="grid"><label>Type<select data-k="type">${Object.entries(TYPES).map(([k, n]) => `<option value="${k}" ${k === e.type ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-      <label>Rest seconds<input data-k="rest" type="number" min="0" value="${e.rest}"></label>
+      <label>Rest seconds (own order)<input data-k="rest" type="number" min="0" value="${e.rest}"></label>
       ${Object.entries(LEVELS).map(([l, n]) => `<label>${n} sets<input data-l="${l}" data-k="sets" type="number" min="1" value="${e[l].sets}"></label><label>${n} reps or seconds<input data-l="${l}" data-k="target" value="${esc(e[l].target)}"></label>`).join('')}</div><button class="bad" data-rm="${j}">Remove exercise</button></fieldset>`).join('')}
     <div class="row"><button data-ae>Add exercise</button><button class="bad" data-rd>Remove workout</button></div></details>`).join('')}
   <button class="wide" id="ad">Add workout</button><p></p><button class="go wide" id="save">Save plan</button>`;
@@ -257,13 +378,14 @@ function showSettings() {
   view.innerHTML = `<h1>Settings</h1><p class="mute">Saved on this phone only.</p>
   <form class="card">${pickFigure(s.figure)}<label>My level<select name="level">${Object.entries(LEVELS).map(([k, n]) => `<option value="${k}" ${k === s.level ? 'selected' : ''}>${n}</option>`).join('')}</select></label><label>Choose my workout by<select name="mode"><option value="rotation">Next in rotation</option><option value="weekday" ${s.mode === 'weekday' ? 'selected' : ''}>Day of the week</option></select></label>
   <div id="week">${DAYS.map((d, i) => `<label>${d}<select name="d${i}"><option value="">Rest</option>${S.plan.days.map((x) => `<option value="${esc(x.id)}" ${s.week[i] === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`).join('')}</div>
-  <label>Rep pace<select name="pace">${PACES.map((n) => `<option value="${n}" ${n === s.pace ? 'selected' : ''}>${n} seconds a rep${n === 6 ? ' (slow)' : ''}</option>`).join('')}</select></label>
+  <label>Rep pace<select name="pace">${PACES.map((n) => `<option value="${n}" ${n === s.pace ? 'selected' : ''}>${n} seconds a rep${n === 6 ? ' (slow)' : n === 2 ? ' (fast)' : ''}</option>`).join('')}</select></label>
+  <div class="grid"><label>Rest between exercises<select name="rest">${RESTS.map((n) => `<option value="${n}" ${n === s.rest ? 'selected' : ''}>${n} seconds</option>`).join('')}</select></label><label>Rest between rounds<select name="lap">${LAPS.map((n) => `<option value="${n}" ${n === s.lap ? 'selected' : ''}>${n} seconds</option>`).join('')}</select></label></div>
   <label>Workouts per week goal<input name="goal" type="number" min="1" max="7" required value="${s.goal}"></label><button class="go wide">Save settings</button></form>
   <div class="card"><label>Challenge day 1<input id="start" type="date" value="${S.start ?? ''}"></label><button id="setstart" class="wide">Save start date</button></div>
   <details class="card"><summary><b>Effort, food and safety</b></summary><p><b>Effort:</b> advanced, finish most sets with 1–2 good reps left. Beginner, keep 2–3 left. Rest longer whenever you need to.</p><p><b>Food:</b> about 1.6–2.2 g of protein per kg of body weight a day unless a clinician has advised otherwise, eating around maintenance or slightly above, with 7–9 hours of sleep.</p><p><b>Safety:</b> stop or change an exercise that causes joint pain, dizziness or unusual symptoms. Skip kettlebell presses and curls you cannot control. If you are pregnant, recently postpartum, injured or managing a condition, get individual guidance first.</p></details><div class="card"><b>Backup</b><p class="mute">Your workouts live only on this phone. Clearing browser data or removing the app deletes them, so save a copy now and then.</p><button id="backup" class="wide">Save a backup</button><label class="file">Restore a backup<input type="file" id="restore" accept=".json,application/json"></label></div>`;
   const f = $('form'), sync = () => ($('#week').hidden = f.mode.value !== 'weekday');
   f.mode.onchange = sync; sync();
-  f.onsubmit = guard(async (e) => { e.preventDefault(); store.saveSettings({ mode: f.mode.value, level: f.level.value, figure: f.figure.value, goal: +f.goal.value, pace: +f.pace.value, week: DAYS.map((_, i) => f['d' + i].value || null) }); load(); toast('Settings saved.'); });
+  f.onsubmit = guard(async (e) => { e.preventDefault(); store.saveSettings({ mode: f.mode.value, level: f.level.value, figure: f.figure.value, goal: +f.goal.value, pace: +f.pace.value, rest: +f.rest.value, lap: +f.lap.value, week: DAYS.map((_, i) => f['d' + i].value || null) }); load(); toast('Settings saved.'); });
   $('#setstart').onclick = guard(async () => { store.saveStart($('#start').value); load(); toast('Start date saved.'); });
   $('#backup').onclick = guard(async () => {
     const file = new File([store.backup()], `workout-backup-${today()}.json`, { type: 'application/json' });
@@ -280,5 +402,7 @@ function showSettings() {
 navigator.serviceWorker?.register('sw.js').catch(() => {});
 // Coming back the next morning shows the new day.
 let shown = today();
-document.addEventListener('visibilitychange', () => { if (!document.hidden && shown !== today()) { shown = today(); if (S && tab === 'today' && !getW()) load(); } });
+document.addEventListener('visibilitychange', () => {
+  if (P) { if (!document.hidden) stayAwake(); else if (!longHold()) pausePlayer(true); } else if (T && !document.hidden) stayAwake();
+  if (!document.hidden && shown !== today()) { shown = today(); if (S && tab === 'today' && !getW()) load(); } });
 load();

@@ -1,6 +1,6 @@
 // Keeps a copy of the app on the phone so it opens without a connection.
 // Online, the newest version is used; the copy steps in after 3 seconds or when offline.
-const CACHE = 'workout-tracker-v2';
+const CACHE = 'workout-tracker-v3';
 const FILES = ['./', 'app.js', 'store.js', 'logic.js', 'plan.js', 'moves.js', 'style.css', 'geist.woff2', 'manifest.json', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));

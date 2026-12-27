@@ -5,13 +5,15 @@ import { LEVELS, checkPlan, checkSets, validDate, records, newRecords, weekly, p
 const KEY = 'workout-tracker';
 export const CHECKIN_KEYS = ['weight', 'waist', 'hips', 'pushups', 'squats', 'plank'];
 const FIGURES = ['woman', 'man'];
-export const PACES = [3, 4, 5, 6];
+export const PACES = [2, 3, 4, 5, 6];
+export const RESTS = [5, 10, 15, 20, 30, 45];
+export const LAPS = [15, 30, 45, 60, 90, 120];
 const fail = (m) => { throw new Error(m); };
 
 function checkSettings(s, plan) {
   if (!s || !['rotation', 'weekday'].includes(s.mode) || !LEVELS.includes(s.level) || !FIGURES.includes(s.figure) || !Number.isInteger(s.goal) || s.goal < 1 || s.goal > 7 ||
     !Array.isArray(s.week) || s.week.length !== 7 || !s.week.every((d) => d === null || plan.days.some((x) => x.id === d))) fail('Check your settings.');
-  return { mode: s.mode, level: s.level, figure: s.figure, goal: s.goal, pace: PACES.includes(s.pace) ? s.pace : 4, week: [...s.week] };
+  return { mode: s.mode, level: s.level, figure: s.figure, goal: s.goal, pace: PACES.includes(s.pace) ? s.pace : 4, rest: RESTS.includes(s.rest) ? s.rest : 15, lap: LAPS.includes(s.lap) ? s.lap : 45, week: [...s.week] };
 }
 function checkCheckin(c) {
   if (!validDate(c?.date)) fail('Pick a valid date.');
@@ -66,7 +68,7 @@ export function openStore(storage) {
       const list = ordered(d), plan = planOf(d), done = [];
       const history = list.map((s) => { const prs = newRecords(records(rows(done)), s.sets); done.push(s); return { ...s, prs }; }).reverse();
       const dates = list.map((s) => s.date);
-      return { plan, start: d.start, settings: d.settings, total: list.length, ...weekly(dates, today, d.settings.goal), today: pickDay(plan, d.settings, d.skip ?? list.at(-1)?.dayId, today),
+      return { plan, start: d.start, settings: checkSettings(d.settings, plan), total: list.length, ...weekly(dates, today, d.settings.goal), today: pickDay(plan, d.settings, d.skip ?? list.at(-1)?.dayId, today),
         doneToday: dates.includes(today), records: records(rows(list)), history, checkins: [...d.checkins].sort((a, b) => a.date.localeCompare(b.date)) };
     },
     addSession(s) { const ok = checkSession(s); change((d) => { if (!d.sessions.some((x) => x.id === ok.id)) { d.sessions.push(ok); d.skip = null; } }); },

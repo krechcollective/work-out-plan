@@ -213,6 +213,11 @@ export function findMove(name) {
   const m = MOVES.find(([re]) => re.test(name.toLowerCase()));
   return m && { frames: m[1], cues: m[2] };
 }
+// One drawing on its own: 0 is the start, 1 the working position.
+export function pose(name, who, n) {
+  const m = findMove(name), p = m && (m.frames[n] ?? (n === 1 ? m.frames[0] : null));
+  return p && !(n === 0 && m.frames.length < 2) ? frame(p, m.frames.every((x) => top(x) > 66) ? 58 : -8, name.length, who) : '';
+}
 export function picture(name, who) {
   const m = findMove(name);
   if (!m) return '';
