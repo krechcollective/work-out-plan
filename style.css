@@ -46,3 +46,4 @@ figure svg{width:100%;display:block;margin:auto}figcaption{font-size:14px;color:
 fieldset{min-width:0}.card fieldset.card{padding:0;border-radius:0}
 .file{position:relative;display:flex;align-items:center;justify-content:center;min-height:46px;border:1px solid var(--line);border-radius:23px;font-size:16px;font-weight:500;color:var(--ink);cursor:pointer}.file input{position:absolute;inset:0;opacity:0;height:100%;cursor:pointer}.file:focus-within{outline:3px solid var(--deep);outline-offset:2px}.welcome main{padding-top:8vh}.welcome .file{color:#fff;border-color:#ffffff66;background:#ffffff22}.welcome .card{margin-top:16px}
 .gain{white-space:nowrap;text-align:right}
+.turn{margin:12px 0 0;text-align:center;font-size:14px}button:disabled{opacity:.4;cursor:default}.set+p{margin:0 0 12px}

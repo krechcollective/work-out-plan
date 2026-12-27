@@ -86,6 +86,23 @@ export function weekly(dates, today, goal) {
   return { thisWeek, streak };
 }
 
+// Where a paced set is, `ms` after it started. Half of each rep goes to the position, half back.
+// `each side` sets run twice, with a pause to switch.
+export function paceAt(ms, { reps, sides, secs }, lead = 5000) {
+  const set = reps * secs * 1000;
+  let t = ms - lead;
+  if (t < 0) return { phase: 'ready', side: 1, rep: 0, left: Math.ceil(-t / 1000) };
+  let side = 1;
+  if (t >= set && sides === 2) {
+    t -= set + lead;
+    if (t < 0) return { phase: 'switch', side: 1, rep: reps, left: Math.ceil(-t / 1000) };
+    side = 2;
+  }
+  if (t >= set) return { phase: 'done', side, rep: reps };
+  const n = Math.floor(t / (secs * 1000));
+  return { phase: t - n * secs * 1000 < secs * 500 ? 'go' : 'back', side, rep: n + 1 };
+}
+
 // rotation: the workout after the last one finished. weekday: a fixed Mon-Sun map; null is rest.
 export function pickDay(plan, settings, lastDayId, today) {
   if (settings.mode === 'weekday') {

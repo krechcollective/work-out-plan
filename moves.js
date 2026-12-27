@@ -18,7 +18,7 @@ const hamstring = f('Hold', {}, { hip: [76, 88], ang: 50, arms: [[98, 90, 1], [9
 const MOVES = [
   [/pike/, [f('Start', {}, { hip: [90, 86], ang: -22, arms: [[146, FLOOR, 0], [146, FLOOR, 0]], legs: [[64, 132, 0, 69, 139], [64, 132, 0, 69, 139]] }), f('Lower', {}, { hip: [90, 86], ang: -42, arms: [[146, FLOOR, -1], [146, FLOOR, -1]], legs: [[64, 132, 0, 69, 139], [64, 132, 0, 69, 139]] })],
     ['Lift your hips high so your body makes an upside-down V.', 'Bend your elbows and lower the top of your head toward the floor.', 'Press back up without letting your hips drop.']],
-  [/close.?grip/, [f('Start: hands close', up, { arms: [[132, FLOOR, 0], [132, FLOOR, 0]] }), f('Elbows tucked', down, { arms: [[126, FLOOR, 1], [126, FLOOR, 1]] }), knees],
+  [/close.?grip/, [f('Start: hands close', up, { arms: [[132, FLOOR, 0], [132, FLOOR, 0]] }), f('Lower, elbows in', down, { arms: [[126, FLOOR, 1], [126, FLOOR, 1]] }), knees],
     ['Set your hands just inside shoulder width.', 'Lower with your elbows brushing your ribs.', 'Press up, keeping your body in one straight line.']],
   [/push.?up/, [f('Start', up), f('Lower', down), knees],
     ['Hands slightly wider than your shoulders, body straight from head to heels.', 'Lower your chest toward the floor, elbows angled back.', 'Press the floor away. For an easier version, put your knees down or your hands on a sturdy raised surface.']],

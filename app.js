@@ -1,5 +1,6 @@
-import { openStore } from './store.js';
-import { FIGURES, picture, portrait } from './moves.js';
+import { PACES, openStore } from './store.js';
+import { paceAt } from './logic.js';
+import { FIGURES, findMove, picture, portrait } from './moves.js';
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const view = $('#view');
@@ -48,28 +49,54 @@ const getW = () => JSON.parse(localStorage.getItem(DRAFT) || 'null');
 const putW = (w) => w ? localStorage.setItem(DRAFT, JSON.stringify(w)) : localStorage.removeItem(DRAFT);
 
 /* Timer: runs off the clock, so it stays right if the phone sleeps. */
-let T, audio;
-function beep() {
-  navigator.vibrate?.([200, 100, 200]);
+let T, audio, awake;
+function beep(hz = 880, secs = 0.5, buzz = [200, 100, 200]) {
+  navigator.vibrate?.(buzz);
   if (!audio) return;
   const o = audio.createOscillator(), g = audio.createGain();
-  o.frequency.value = 880; g.gain.value = 0.2; o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.5);
+  o.frequency.value = hz; g.gain.value = 0.2; o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + secs);
 }
-function startTimer(label, secs, done) {
-  if (!secs) return;
-  audio ??= new AudioContext(); audio.resuS;
+// Shows the timer bar, calls `tick` four times a second or more, and keeps the screen on.
+function run(tick, { every = 250, stop } = {}) {
+  audio ??= new AudioContext(); audio.resume();
   clearInterval(T?.id);
-  T = { end: Date.now() + secs * 1000, done, id: setInterval(tick, 250) };
-  $('#tlabel').textContent = label; $('#timer').hidden = false; tick();
+  const mine = T = { tick, stop, id: setInterval(tick, every) };
+  $('#tadd').hidden = !!stop; $('#tstop').textContent = stop ? 'Stop' : 'Skip'; $('#timer').hidden = false;
+  if (!awake) navigator.wakeLock?.request('screen').then((l) => { if (T) { awake = l; l.onrelease = () => { if (awake === l) awake = null; }; } else l.release(); }, () => {});
+  tick();
+  return mine;
 }
-function stopTimer() { clearInterval(T?.id); T = null; $('#timer').hidden = true; }
-function tick() {
-  const left = Math.ceil((T.end - Date.now()) / 1000);
-  $('#tleft').textContent = clock(Math.max(left, 0));
-  if (left <= 0) { const { done } = T; stopTimer(); beep(); done?.(); }
+function stopTimer() { clearInterval(T?.id); T = null; $('#timer').hidden = true; awake?.release(); awake = null; }
+function startTimer(label, secs, done) {
+  if (!secs) return stopTimer();
+  let end = Date.now() + secs * 1000;
+  $('#tlabel').textContent = label;
+  $('#tadd').onclick = () => { end += 15000; T.tick(); };
+  run(() => {
+    const left = Math.ceil((end - Date.now()) / 1000);
+    $('#tleft').textContent = clock(Math.max(left, 0));
+    if (left <= 0) { stopTimer(); beep(); done?.(); }
+  });
 }
-$('#tadd').onclick = () => { T.end += 15000; tick(); };
-$('#tstop').onclick = stopTimer;
+// Counts a set out loud: a high beep to move, a low one to return.
+function startPace(name, plan, done, stopped) {
+  const t0 = Date.now(), move = findMove(name)?.frames[1]?.cap ?? 'Move';
+  let last = '', reps = 0;
+  run(() => {
+    const p = paceAt(Date.now() - t0, plan), side = plan.sides === 2 ? `, side ${p.side}` : '';
+    if (p.phase === 'done') { stopTimer(); beep(); return done(); }
+    const now = p.phase + p.rep + p.side;
+    if (now !== last) {
+      if (p.phase === 'go') beep(880, 0.12, 60); else if (p.phase === 'back') beep(520, 0.12, 30); else if (p.phase === 'switch') beep();
+      last = now;
+    }
+    reps = p.phase === 'go' ? p.rep - 1 : p.phase === 'back' ? p.rep - 1 : p.rep;
+    if (p.phase === 'switch') reps = 0;
+    $('#tlabel').textContent = p.phase === 'ready' ? `Get ready: ${name}` : p.phase === 'switch' ? 'Switch sides' : `${p.phase === 'go' ? move : 'Return'} (rep ${p.rep} of ${plan.reps}${side})`;
+    $('#tleft').textContent = p.left ?? p.rep;
+  }, { every: 100, stop: () => stopped(reps) });
+}
+$('#tstop').onclick = () => { const stop = T?.stop; stopTimer(); stop?.(); };
 
 const installed = () => navigator.standalone || matchMedia('(display-mode: standalone)').matches;
 async function restore(file) { if (file) { store.restore(await file.text()); tab = 'today'; load(); toast('Backup restored.'); } }
@@ -105,17 +132,20 @@ function begin(id) {
 
 function showToday() {
   if (getW()) return showWorkout();
-  const m = S, n = dayNo(), phase = PHASES.find(([end]) => n <= end), day = S.plan.days.find((d) => d.id === m.today);
+  const m = S, n = dayNo(), phase = PHASES.find(([end]) => n <= end), at = S.plan.days.findIndex((d) => d.id === m.today), day = S.plan.days[at];
+  const turns = m.settings.mode === 'rotation', count = S.plan.days.length, then = S.plan.days[(at + 1) % count];
   view.innerHTML = `${weekStrip(m)}
   ${n > 0 && phase ? `<div class="hero"><strong>${n}</strong><span>Day of 40</span></div>` : ''}
   <div class="tiles"><div class="card"><small class="mute">This week</small><b>${m.thisWeek} of ${m.settings.goal}</b></div><div class="card"><small class="mute">Streak</small><b>${m.streak} ${m.streak === 1 ? 'week' : 'weeks'}</b></div></div>
   <div class="card clay">${n > 0 && phase ? `<h3>${phase[1]}</h3><p>${phase[2]}</p>${n === 1 || n === 40 ? '<p>Check-in day: record your numbers in Records.</p>' : ''}` : n > 40 ? '<h3>40 days complete</h3><p>Compare your check-ins in Records. Set a new start date in Settings to go again.</p>' : S.start ? `<h3>The challenge starts ${nice(S.start)}</h3>` : '<h3>Your 40-day challenge</h3><p>This starts your day counter.</p><button class="wide go" id="day1">Make today day 1</button>'}</div>
   <h1>${m.doneToday ? 'Done for today' : day ? esc(day.name) : 'Rest day'}</h1>
   ${day ? `<div class="card">${m.doneToday ? `<p>${m.settings.mode === 'weekday' ? 'On today’s schedule' : 'Up next'}: <b>${esc(day.name)}</b></p>` : ''}${day.exercises.map((e) => `<details class="ex"><summary><span>${esc(e.name)}</span><span class="mute">${esc(goalText(e, e[m.settings.level]))}</span></summary>${picture(e.name, S.settings.figure)}</details>`).join('')}
-  <p></p><button class="wide ${m.doneToday ? '' : 'go'}" id="start">${m.doneToday ? 'Do it anyway' : 'Start workout'}</button></div>` : ''}
+  <p></p><button class="wide ${m.doneToday ? '' : 'go'}" id="start">${m.doneToday ? 'Do it anyway' : 'Start workout'}</button>
+  ${turns && count > 1 ? `<p></p><button class="wide" id="skip">Skip this one</button><p class="mute turn">Workout ${at + 1} of ${count} in your rotation. Then: ${esc(then.name)}</p>` : ''}</div>` : ''}
   <h2>Pick a different workout</h2><div class="row"><select id="swap" aria-label="Workout">${S.plan.days.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('')}</select><button id="go">Start</button></div>`;
   if ($('#day1')) $('#day1').onclick = guard(async () => { store.saveStart(today()); load(); });
   if (day) $('#start').onclick = () => begin(day.id);
+  if ($('#skip')) $('#skip').onclick = guard(() => { store.skip(day.id); load(); toast(`Skipped. Next: ${S.plan.days.find((d) => d.id === S.today).name}`); });
   $('#go').onclick = () => begin($('#swap').value);
 }
 
@@ -129,10 +159,10 @@ function showWorkout() {
     ${e.type === 'easy' ? '<span></span>' : `<input data-f="amount" type="number" inputmode="numeric" min="1" step="1" placeholder="${e.type === 'time' ? 'sec' : 'reps'}" aria-label="${esc(e.name)} set ${j + 1} ${e.type === 'time' ? 'seconds' : 'reps'}" value="${s.amount}">`}
     ${e.type === 'time' || (e.type === 'easy' && easySecs(e.target)) ? '<button data-act="time">Time</button>' : e.type !== 'weight' ? '<span></span>' : ''}
     <button data-act="done" class="${s.done ? 'go' : ''}" aria-pressed="${s.done}">${s.done ? 'Done' : 'Log'}</button></div>`).join('')}
-  <p></p><button data-add="${i}">Add a set</button></section>`).join('')}
+  <p></p><div class="row"><button data-add="${i}">Add a set</button>${['weight', 'reps'].includes(e.type) ? `<button data-pace="${i}">Pace my reps</button>` : ''}</div></section>`).join('')}
   <button class="go wide" id="finish">Finish workout</button><p></p><button class="wide bad" id="quit">Discard workout</button>`;
   view.querySelectorAll('.set').forEach((row) => {
-    const { i, j } = row.dataset, e = w.exercises[i], s = e.log[j];
+    const { i, j } = row.dataset, e = w.exercises[i], s = e.log[j], here = () => tab === 'today' && getW()?.clientId === w.clientId;
     row.querySelectorAll('input').forEach((inp) => (inp.oninput = () => { s[inp.dataset.f] = inp.value; putW(w); }));
     const complete = () => {
       if (!(Number.isInteger(+s.amount) && +s.amount > 0) || (e.type === 'weight' && !(+s.weight >= 0))) return toast(e.type === 'weight' ? 'Enter reps first. Use 0 lb for bodyweight.' : `Enter ${e.type === 'time' ? 'seconds' : 'reps'} first.`);
@@ -142,10 +172,21 @@ function showWorkout() {
     if ($('[data-act=time]', row)) $('[data-act=time]', row).onclick = () => {
       const secs = e.type === 'easy' ? easySecs(e.target) : parseInt(s.amount || e.target, 10);
       if (!(secs > 0)) return toast('Enter seconds first.');
-      startTimer(e.name, secs, () => { if (e.type === 'time') s.amount = secs; if (tab === 'today' && getW()?.clientId === w.clientId) complete(); });
+      startTimer(e.name, secs, () => { if (e.type === 'time') s.amount = secs; if (here()) complete(); });
+    };
+    row.pace = () => {
+      const reps = parseInt(s.amount || e.target, 10);
+      if (!(reps > 0)) return toast('Enter reps first.');
+      const fill = (n) => { s.amount = n || ''; putW(w); };
+      startPace(e.name, { reps, sides: /each side/.test(e.target) ? 2 : 1, secs: S.settings.pace }, () => { fill(reps); if (here()) complete(); }, (n) => { fill(n); if (here()) showWorkout(); });
     };
   });
   view.querySelectorAll('[data-add]').forEach((b) => (b.onclick = () => { const l = w.exercises[b.dataset.add].log; l.push({ weight: l.at(-1)?.weight ?? 30, amount: w.exercises[b.dataset.add].type === 'easy' ? 1 : '', done: false }); putW(w); showWorkout(); }));
+  view.querySelectorAll('[data-pace]').forEach((b) => (b.onclick = () => {
+    const next = w.exercises[b.dataset.pace].log.findIndex((s) => !s.done);
+    if (next < 0) return toast('All sets are logged. Add a set to do more.');
+    $(`.set[data-i="${b.dataset.pace}"][data-j="${next}"]`).pace();
+  }));
   $('#quit').onclick = () => { if (confirm('Discard this workout?')) { putW(null); stopTimer(); render(); } };
   $('#finish').onclick = guard(async () => {
     const sets = w.exercises.flatMap((e) => e.log.filter((s) => s.done).map((s) => ({ exercise: e.name, type: e.type === 'weight' && !+s.weight ? 'reps' : e.type, weight: e.type === 'weight' ? +s.weight : 0, amount: +s.amount })));
@@ -186,8 +227,9 @@ function showHistory() {
 
 function showPlan() {
   const p = (draftPlan ??= structuredClone(S.plan));
-  view.innerHTML = `<h1>Plan</h1><p class="mute">Changes apply to your next workouts on this phone.</p><label>Plan name<input data-p="name" value="${esc(p.name)}"></label>
-  ${p.days.map((d, i) => `<details class="card" data-d="${i}"><summary><b>${esc(d.name)}</b> <span class="mute">${d.exercises.length} exercises</span></summary>
+  view.innerHTML = `<h1>Plan</h1><p class="mute">The rotation runs from top to bottom, then starts again. Changes apply to your next workouts on this phone.</p><label>Plan name<input data-p="name" value="${esc(p.name)}"></label>
+  ${p.days.map((d, i) => `<details class="card" data-d="${i}"><summary><b>${i + 1}. ${esc(d.name)}</b> <span class="mute">${d.exercises.length} exercises</span></summary>
+    <div class="row"><button class="wide" data-mv="-1" ${i ? '' : 'disabled'}>Move earlier</button><button class="wide" data-mv="1" ${i < p.days.length - 1 ? '' : 'disabled'}>Move later</button></div>
     <label>Workout name<input data-dn value="${esc(d.name)}"></label>
     ${d.exercises.map((e, j) => `<fieldset class="card" data-e="${j}"><label>Exercise<input data-k="name" value="${esc(e.name)}"></label>
       <div class="grid"><label>Type<select data-k="type">${Object.entries(TYPES).map(([k, n]) => `<option value="${k}" ${k === e.type ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
@@ -203,6 +245,7 @@ function showPlan() {
     el.querySelectorAll('[data-e]').forEach((f) => f.querySelectorAll('[data-k]').forEach((inp) => (inp.oninput = () => { const k = inp.dataset.k, ex = d.exercises[f.dataset.e]; (inp.dataset.l ? ex[inp.dataset.l] : ex)[k] = k === 'sets' || k === 'rest' ? +inp.value : inp.value; })));
     el.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => { d.exercises.splice(b.dataset.rm, 1); redraw(i); }));
     $('[data-ae]', el).onclick = () => { d.exercises.push({ name: '', type: 'weight', rest: 75, advanced: { sets: 3, target: '10-12' }, beginner: { sets: 2, target: '8-10' } }); redraw(i); };
+    el.querySelectorAll('[data-mv]').forEach((b) => (b.onclick = () => { const to = i + +b.dataset.mv; p.days.splice(to, 0, p.days.splice(i, 1)[0]); redraw(to); }));
     $('[data-rd]', el).onclick = () => { p.days.splice(i, 1); redraw(-1); };
   });
   $('#ad').onclick = () => { p.days.push({ id: Date.now().toString(36), name: 'New workout', exercises: [] }); redraw(p.days.length - 1); };
@@ -214,12 +257,13 @@ function showSettings() {
   view.innerHTML = `<h1>Settings</h1><p class="mute">Saved on this phone only.</p>
   <form class="card">${pickFigure(s.figure)}<label>My level<select name="level">${Object.entries(LEVELS).map(([k, n]) => `<option value="${k}" ${k === s.level ? 'selected' : ''}>${n}</option>`).join('')}</select></label><label>Choose my workout by<select name="mode"><option value="rotation">Next in rotation</option><option value="weekday" ${s.mode === 'weekday' ? 'selected' : ''}>Day of the week</option></select></label>
   <div id="week">${DAYS.map((d, i) => `<label>${d}<select name="d${i}"><option value="">Rest</option>${S.plan.days.map((x) => `<option value="${esc(x.id)}" ${s.week[i] === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`).join('')}</div>
+  <label>Rep pace<select name="pace">${PACES.map((n) => `<option value="${n}" ${n === s.pace ? 'selected' : ''}>${n} seconds a rep${n === 6 ? ' (slow)' : ''}</option>`).join('')}</select></label>
   <label>Workouts per week goal<input name="goal" type="number" min="1" max="7" required value="${s.goal}"></label><button class="go wide">Save settings</button></form>
   <div class="card"><label>Challenge day 1<input id="start" type="date" value="${S.start ?? ''}"></label><button id="setstart" class="wide">Save start date</button></div>
   <details class="card"><summary><b>Effort, food and safety</b></summary><p><b>Effort:</b> advanced, finish most sets with 1–2 good reps left. Beginner, keep 2–3 left. Rest longer whenever you need to.</p><p><b>Food:</b> about 1.6–2.2 g of protein per kg of body weight a day unless a clinician has advised otherwise, eating around maintenance or slightly above, with 7–9 hours of sleep.</p><p><b>Safety:</b> stop or change an exercise that causes joint pain, dizziness or unusual symptoms. Skip kettlebell presses and curls you cannot control. If you are pregnant, recently postpartum, injured or managing a condition, get individual guidance first.</p></details><div class="card"><b>Backup</b><p class="mute">Your workouts live only on this phone. Clearing browser data or removing the app deletes them, so save a copy now and then.</p><button id="backup" class="wide">Save a backup</button><label class="file">Restore a backup<input type="file" id="restore" accept=".json,application/json"></label></div>`;
   const f = $('form'), sync = () => ($('#week').hidden = f.mode.value !== 'weekday');
   f.mode.onchange = sync; sync();
-  f.onsubmit = guard(async (e) => { e.preventDefault(); store.saveSettings({ mode: f.mode.value, level: f.level.value, figure: f.figure.value, goal: +f.goal.value, week: DAYS.map((_, i) => f['d' + i].value || null) }); load(); toast('Settings saved.'); });
+  f.onsubmit = guard(async (e) => { e.preventDefault(); store.saveSettings({ mode: f.mode.value, level: f.level.value, figure: f.figure.value, goal: +f.goal.value, pace: +f.pace.value, week: DAYS.map((_, i) => f['d' + i].value || null) }); load(); toast('Settings saved.'); });
   $('#setstart').onclick = guard(async () => { store.saveStart($('#start').value); load(); toast('Start date saved.'); });
   $('#backup').onclick = guard(async () => {
     const file = new File([store.backup()], `workout-backup-${today()}.json`, { type: 'application/json' });

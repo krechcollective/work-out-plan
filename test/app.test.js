@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import plan from '../plan.js';
 import { openStore } from '../store.js';
 import { findMove, picture } from '../moves.js';
-import { weekly, pickDay, records, checkPlan } from '../logic.js';
+import { weekly, pickDay, records, checkPlan, paceAt } from '../logic.js';
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v) }; };
 const started = (box = memory()) => { const s = openStore(box); s.begin({ figure: 'woman', level: 'beginner' }); return s; };
@@ -45,6 +45,7 @@ test('workouts survive reopening, never double up, and set records', () => {
   const box = memory();
   assert.equal(openStore(box).state('2026-12-22'), null);
   const s = started(box);
+  s.saveSettings({ ...s.state('2026-12-15').settings, mode: 'weekday' });
   s.addSession(squat('one', '2026-12-15', 30));
   s.addSession(squat('two', '2026-12-22', 33));
   s.addSession(squat('two', '2026-12-22', 33));
@@ -77,6 +78,7 @@ test('a backup restores exactly, and a bad file changes nothing', () => {
 });
 test('removing a workout from the plan clears it from the week', () => {
   const s = started();
+  s.saveSettings({ ...s.state('2026-12-21').settings, mode: 'weekday' });
   s.savePlan({ ...plan, days: plan.days.filter((d) => d.id !== 'mon') });
   assert.equal(s.state('2026-12-21').today, null);
 });
@@ -88,4 +90,32 @@ test('a full phone reports the failure', () => {
 test('every offline file exists', () => {
   const list = /FILES = \[(.*?)\]/.exec(readFileSync(new URL('../sw.js', import.meta.url)))[1].match(/'([^']+)'/g).map((x) => x.slice(1, -1));
   for (const f of list) assert.ok(existsSync(new URL('../' + f, import.meta.url)), f);
+});
+
+test('rotation moves on when a workout is finished or skipped, and wraps', () => {
+  const s = started(), day = '2026-12-26';
+  assert.equal(s.state(day).today, 'mon');
+  s.skip('mon');
+  assert.equal(s.state(day).today, 'tue');
+  assert.equal(s.state(day).total, 0);
+  s.addSession(squat('one', day, 30, 'tue'));
+  assert.equal(s.state(day).today, 'wed');
+  s.skip('sun');
+  assert.equal(s.state(day).today, 'mon');
+});
+test('older saves switch to rotation once, keeping workouts and later choices', () => {
+  const box = memory(), s = started(box);
+  s.addSession(squat('one', '2026-12-26', 30, 'tue'));
+  const old = JSON.parse(s.backup());
+  delete old.rotated; delete old.skip; delete old.settings.pace; old.settings.mode = 'weekday';
+  box.setItem('workout-tracker', JSON.stringify(old));
+  const st = openStore(box).state('2026-12-26');
+  assert.deepEqual([st.settings.mode, st.settings.pace, st.total, st.today], ['rotation', 4, 1, 'wed']);
+  openStore(box).saveSettings({ ...st.settings, mode: 'weekday' });
+  assert.equal(openStore(box).state('2026-12-26').settings.mode, 'weekday');
+});
+test('the pacer counts reps, switches sides and finishes', () => {
+  const p = { reps: 2, sides: 2, secs: 4 }, at = (s) => { const x = paceAt(s * 1000, p); return [x.phase, x.side, x.rep]; };
+  assert.deepEqual([0, 5, 7, 9, 13, 18, 25.9, 26].map(at), [['ready', 1, 0], ['go', 1, 1], ['back', 1, 1], ['go', 1, 2], ['switch', 1, 2], ['go', 2, 1], ['back', 2, 2], ['done', 2, 2]]);
+  assert.equal(paceAt(13000, { ...p, sides: 1 }).phase, 'done');
 });

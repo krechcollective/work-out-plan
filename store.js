@@ -5,12 +5,13 @@ import { LEVELS, checkPlan, checkSets, validDate, records, newRecords, weekly, p
 const KEY = 'workout-tracker';
 export const CHECKIN_KEYS = ['weight', 'waist', 'hips', 'pushups', 'squats', 'plank'];
 const FIGURES = ['woman', 'man'];
+export const PACES = [3, 4, 5, 6];
 const fail = (m) => { throw new Error(m); };
 
 function checkSettings(s, plan) {
   if (!s || !['rotation', 'weekday'].includes(s.mode) || !LEVELS.includes(s.level) || !FIGURES.includes(s.figure) || !Number.isInteger(s.goal) || s.goal < 1 || s.goal > 7 ||
     !Array.isArray(s.week) || s.week.length !== 7 || !s.week.every((d) => d === null || plan.days.some((x) => x.id === d))) fail('Check your settings.');
-  return { mode: s.mode, level: s.level, figure: s.figure, goal: s.goal, week: [...s.week] };
+  return { mode: s.mode, level: s.level, figure: s.figure, goal: s.goal, pace: PACES.includes(s.pace) ? s.pace : 4, week: [...s.week] };
 }
 function checkCheckin(c) {
   if (!validDate(c?.date)) fail('Pick a valid date.');
@@ -35,7 +36,10 @@ function checkAll(d) {
   if (d?.version !== 1 || !Array.isArray(d.sessions) || !Array.isArray(d.checkins)) fail('That is not a workout backup file.');
   if (d.plan) { const bad = checkPlan(d.plan); if (bad) fail(bad); }
   if (d.start !== null && !validDate(d.start)) fail('That is not a workout backup file.');
-  return { version: 1, settings: checkSettings(d.settings, d.plan ?? defaultPlan), start: d.start, plan: d.plan ?? null, sessions: d.sessions.map(checkSession), checkins: d.checkins.map(checkCheckin) };
+  // Saves from before rotation became the standard switch to it once; after that the choice is kept.
+  const settings = checkSettings(d.settings, d.plan ?? defaultPlan);
+  if (d.rotated !== true) settings.mode = 'rotation';
+  return { version: 1, rotated: true, skip: typeof d.skip === 'string' && d.skip.length <= 40 ? d.skip : null, settings, start: d.start, plan: d.plan ?? null, sessions: d.sessions.map(checkSession), checkins: d.checkins.map(checkCheckin) };
 }
 
 export function openStore(storage) {
@@ -47,11 +51,14 @@ export function openStore(storage) {
   const ordered = (d) => d.sessions.map((s, i) => [s, i]).sort((a, b) => a[0].date.localeCompare(b[0].date) || a[1] - b[1]).map(([s]) => s);
   const rows = (list) => list.flatMap((s) => s.sets.map((x) => ({ ...x, date: s.date, session_id: s.id })));
 
+  const saved = read();
+  if (saved && !saved.rotated) try { write(checkAll(saved)); } catch { /* still readable as it is */ }
+
   return {
     begin({ figure, level }) {
       if (read()) return;
       const ids = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
-      write(checkAll({ version: 1, settings: { mode: 'weekday', goal: 5, level, figure, week: ids }, start: null, plan: null, sessions: [], checkins: [] }));
+      write(checkAll({ version: 1, rotated: true, settings: { mode: 'rotation', goal: 5, level, figure, week: ids }, start: null, plan: null, sessions: [], checkins: [] }));
     },
     state(today) {
       const d = read();
@@ -59,10 +66,12 @@ export function openStore(storage) {
       const list = ordered(d), plan = planOf(d), done = [];
       const history = list.map((s) => { const prs = newRecords(records(rows(done)), s.sets); done.push(s); return { ...s, prs }; }).reverse();
       const dates = list.map((s) => s.date);
-      return { plan, start: d.start, settings: d.settings, total: list.length, ...weekly(dates, today, d.settings.goal), today: pickDay(plan, d.settings, list.at(-1)?.dayId, today),
+      return { plan, start: d.start, settings: d.settings, total: list.length, ...weekly(dates, today, d.settings.goal), today: pickDay(plan, d.settings, d.skip ?? list.at(-1)?.dayId, today),
         doneToday: dates.includes(today), records: records(rows(list)), history, checkins: [...d.checkins].sort((a, b) => a.date.localeCompare(b.date)) };
     },
-    addSession(s) { const ok = checkSession(s); change((d) => { if (!d.sessions.some((x) => x.id === ok.id)) d.sessions.push(ok); }); },
+    addSession(s) { const ok = checkSession(s); change((d) => { if (!d.sessions.some((x) => x.id === ok.id)) { d.sessions.push(ok); d.skip = null; } }); },
+    // Moves the rotation on without logging anything.
+    skip(dayId) { change((d) => { d.skip = dayId; }); },
     removeSession(id) { change((d) => { d.sessions = d.sessions.filter((s) => s.id !== id); }); },
     saveSettings(s) { change((d) => { d.settings = checkSettings(s, planOf(d)); }); },
     saveStart(start) { if (!validDate(start)) fail('Pick a start date.'); change((d) => { d.start = start; }); },

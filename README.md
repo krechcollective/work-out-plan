@@ -19,4 +19,5 @@ Settings > Pages > Deploy from a branch, then choose the branch and the `/ (root
 - `moves.js` draws the exercise pictures, matched on the exercise name.
 - `store.js` saves and checks data; `logic.js` holds the scoring rules.
 - `sw.js` lists the files kept for offline use. Add new files there and raise the version in `CACHE`.
+- Workouts rotate in plan order: the next one follows the last finished or skipped. Settings can switch to fixed weekdays.
 - Improvement is your best against the best from your first session. Weighted lifts use an estimated one-rep max. A streak counts Monday-to-Sunday weeks that hit your goal.
